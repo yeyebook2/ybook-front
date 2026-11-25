@@ -14,6 +14,7 @@ POST /api/v1/auth/register
 POST /api/v1/auth/forgot-password
 GET  /api/v1/auth/me
 POST /api/v1/auth/logout
+POST /api/v1/auth/logout-all
 ```
 
 Toutes les requêtes utilisent `credentials: "include"`. La session doit donc être créée et restaurée par le backend au moyen de cookies sécurisés.

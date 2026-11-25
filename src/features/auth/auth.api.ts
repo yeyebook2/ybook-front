@@ -51,7 +51,7 @@ function normalizeUser(
   let fallbackPhone: string | undefined
   if (typeof window !== "undefined") {
     try {
-      fallbackPhone = localStorage.getItem("ybook-user-phone") || undefined
+      fallbackPhone = localStorage.getItem(USER_PHONE_STORAGE_KEY) || undefined
     } catch {}
   }
 
@@ -85,6 +85,10 @@ function adaptAuthResponse(
 }
 
 export const AUTH_USER_STORAGE_KEY = "yeyebook-auth-user"
+export const USER_PHONE_STORAGE_KEY = "ybook-user-phone"
+export const SESSION_EXPIRED_EVENT = "yeyebook:session-expired"
+
+let inFlightCurrentUserPromise: Promise<AuthUser | null> | null = null
 
 export function getCachedUser(): AuthUser | null {
   if (typeof window === "undefined") return null
@@ -109,9 +113,25 @@ export function saveCachedUser(user: AuthUser | null): void {
   } catch {}
 }
 
+/**
+ * Supprime les données d'authentification mises en cache côté navigateur
+ * afin qu'aucune session ni numéro de téléphone ne subsiste après déconnexion.
+ */
+export function clearLocalAuthCache(): void {
+  inFlightCurrentUserPromise = null
+  saveCachedUser(null)
+  if (typeof window === "undefined") return
+  try {
+    localStorage.removeItem(USER_PHONE_STORAGE_KEY)
+  } catch {}
+}
+
 if (typeof window !== "undefined") {
   setOnSessionExpired(() => {
-    saveCachedUser(null)
+    clearLocalAuthCache()
+    try {
+      window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT))
+    } catch {}
   })
 }
 
@@ -157,7 +177,7 @@ export async function register(
 
   if (typeof window !== "undefined" && values.phone?.trim()) {
     try {
-      localStorage.setItem("ybook-user-phone", values.phone.trim())
+      localStorage.setItem(USER_PHONE_STORAGE_KEY, values.phone.trim())
     } catch {}
   }
 
@@ -180,12 +200,10 @@ export async function forgotPassword(email: string): Promise<string> {
 export async function refreshSession(): Promise<boolean> {
   const ok = await executeSessionRefresh()
   if (!ok) {
-    saveCachedUser(null)
+    clearLocalAuthCache()
   }
   return ok
 }
-
-let inFlightCurrentUserPromise: Promise<AuthUser | null> | null = null
 
 export async function getCurrentUser(force = false): Promise<AuthUser | null> {
   if (inFlightCurrentUserPromise && !force) {
@@ -218,11 +236,34 @@ export async function getCurrentUser(force = false): Promise<AuthUser | null> {
 }
 
 export async function logout(): Promise<void> {
-  inFlightCurrentUserPromise = null
-  saveCachedUser(null)
+  clearLocalAuthCache()
   try {
     await request<{ success?: boolean }>("/auth/logout", { method: "POST" })
   } catch {}
+}
+
+/**
+ * Déconnecte l'utilisateur de tous ses appareils (y compris la session courante)
+ * via POST /api/v1/auth/logout-all (succès déterminé par response.ok).
+ */
+export async function logoutAll(): Promise<void> {
+  try {
+    await apiClient<void>("/auth/logout-all", {
+      method: "POST",
+      fallbackErrorMessage:
+        "Impossible de déconnecter vos appareils pour le moment. Veuillez réessayer.",
+    })
+    // Succès déterminé uniquement par response.ok === true (200 OK)
+    clearLocalAuthCache()
+  } catch (err) {
+    if (
+      err instanceof ApiError &&
+      (err.status === 401 || err.code === "SESSION_EXPIRED")
+    ) {
+      clearLocalAuthCache()
+    }
+    throw err
+  }
 }
 
 export type UpdateProfilePayload = {

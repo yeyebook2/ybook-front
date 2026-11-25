@@ -92,12 +92,13 @@ export async function apiClient<T>(
   } | null
 
   if (!response.ok) {
-    // 401 Interception pour renouvellement silencieux
+    // 401 Interception pour renouvellement silencieux (match exact pour éviter /auth/logout-all)
+    const normalizedPath = path.split("?")[0]
     const isAuthEndpoint =
-      path.startsWith("/auth/login") ||
-      path.startsWith("/auth/register") ||
-      path.startsWith("/auth/refresh") ||
-      path.startsWith("/auth/logout")
+      normalizedPath === "/auth/login" ||
+      normalizedPath === "/auth/register" ||
+      normalizedPath === "/auth/refresh" ||
+      normalizedPath === "/auth/logout"
 
     if (response.status === 401 && !skipAutoRefresh && !isRetry && !isAuthEndpoint) {
       const refreshed = await executeSessionRefresh()

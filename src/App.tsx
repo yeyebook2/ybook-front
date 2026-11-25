@@ -91,6 +91,8 @@ import {
   getCachedUser,
   getCurrentUser,
   logout,
+  logoutAll,
+  SESSION_EXPIRED_EVENT,
 } from "@/features/auth/auth.api"
 import type { AuthApiResponse, AuthUser } from "@/features/auth/types"
 import {
@@ -262,6 +264,26 @@ export default function App({
 
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null)
   const [sessionChecked, setSessionChecked] = useState(false)
+  const sessionUserRef = useRef<AuthUser | null>(null)
+  const isLoggingOutRef = useRef(false)
+  const viewRef = useRef<View>(view)
+  sessionUserRef.current = sessionUser
+  viewRef.current = view
+
+  const clearClientSessionState = useCallback(() => {
+    sessionUserRef.current = null
+    setSessionUser(null)
+    setLibrary([])
+    setPurchasedBooks([])
+    setLibraryStats(null)
+    setOrders([])
+    setProgress({})
+    setReaderBookData(null)
+    setReaderBookId(null)
+    setCurrentReaderSlug(null)
+    setUserMenuOpen(false)
+    setMobileMenuOpen(false)
+  }, [])
   const [books, setBooks] = useState<Book[]>([])
   const [catalogTotal, setCatalogTotal] = useState<number | null>(null)
   const [libraryStats, setLibraryStats] = useState<LibraryStats | null>(null)
@@ -714,6 +736,30 @@ export default function App({
     },
     [router],
   )
+
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      // Évite de perturber un visiteur anonyme ou une déconnexion volontaire en cours
+      if (!sessionUserRef.current || isLoggingOutRef.current) return
+      clearClientSessionState()
+      showToast("Votre session a expiré. Veuillez vous reconnecter.", "warning")
+      const privateViews: View[] = [
+        "dashboard",
+        "library",
+        "reader",
+        "admin",
+        "checkout",
+      ]
+      if (privateViews.includes(viewRef.current)) {
+        go("login")
+      }
+    }
+
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired)
+    return () => {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired)
+    }
+  }, [clearClientSessionState, go, showToast])
 
   const openBook = (idOrBook: string | { id: string; slug?: string }) => {
     const id = typeof idOrBook === "string" ? idOrBook : idOrBook.id
@@ -1256,12 +1302,45 @@ export default function App({
   }
   const handleLogout = async () => {
     console.log("[YéYéBook Auth] Déconnexion (handleLogout)")
-    await logout()
-    setSessionUser(null)
-    setProgress({})
-    showToast("Vous êtes déconnecté·e.", "default")
-    setView("home")
-    router.push("/")
+    isLoggingOutRef.current = true
+    try {
+      await logout()
+      clearClientSessionState()
+      showToast("Vous êtes déconnecté·e.", "default")
+      setView("home")
+      router.push("/")
+    } finally {
+      isLoggingOutRef.current = false
+    }
+  }
+
+  const handleLogoutAll = async (): Promise<void> => {
+    if (isLoggingOutRef.current) return
+    isLoggingOutRef.current = true
+    try {
+      await logoutAll()
+      clearClientSessionState()
+      showToast("Vous avez été déconnecté de tous vos appareils.", "success")
+      setView("login")
+      router.push("/login")
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.status === 401 || err.code === "SESSION_EXPIRED")
+      ) {
+        clearClientSessionState()
+        showToast(
+          "Votre session avait déjà expiré. Veuillez vous reconnecter.",
+          "warning",
+        )
+        setView("login")
+        router.push("/login")
+        return
+      }
+      throw err
+    } finally {
+      isLoggingOutRef.current = false
+    }
   }
   const redirectToLogin = useCallback(() => go("login"), [go])
   const redirectUnauthorized = useCallback(() => {
@@ -1361,6 +1440,7 @@ export default function App({
               onCatalog={() => go("catalog")}
               onLibrary={() => go("library")}
               onLogout={() => void handleLogout()}
+              onLogoutAll={handleLogoutAll}
               onOpenBook={openBook}
               onAddToCart={addDashboardBookToCart}
               onToast={(message, variant = "default") => showToast(message, variant)}

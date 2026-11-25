@@ -3,16 +3,19 @@ import { Check, KeyRound, Loader2, User } from "lucide-react"
 import type { AuthUser } from "@/features/auth/types"
 import { changePassword, updateProfile } from "@/features/auth/auth.api"
 import type { ToastVariant } from "@/components/ui/Toast"
+import { LogoutAllDevicesSection } from "./LogoutAllDevicesSection"
 
 type UserProfileViewProps = {
   user: AuthUser
   onUserUpdated: (user: AuthUser) => void
+  onLogoutAll: () => Promise<void>
   onToast: (message: string, variant?: ToastVariant) => void
 }
 
 export function UserProfileView({
   user,
   onUserUpdated,
+  onLogoutAll,
   onToast,
 }: UserProfileViewProps) {
   // Parsing existing name into first/last name
@@ -312,8 +315,16 @@ export function UserProfileView({
                 : "Changer le mot de passe"}
             </button>
           </div>
+          <p className="text-video-title text-text-tertiary">
+            Par sécurité, la modification du mot de passe déconnecte
+            automatiquement vos autres appareils sous 15 minutes tout en
+            conservant cet appareil connecté.
+          </p>
         </form>
       </div>
+
+      {/* Bloc 3 : Sessions actives / Déconnexion de tous les appareils */}
+      <LogoutAllDevicesSection onLogoutAll={onLogoutAll} onToast={onToast} />
     </section>
   )
 }

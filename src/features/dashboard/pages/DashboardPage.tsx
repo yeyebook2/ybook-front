@@ -28,6 +28,7 @@ type DashboardPageProps = {
   onCatalog: () => void
   onLibrary: () => void
   onLogout: () => void
+  onLogoutAll: () => Promise<void>
   onOpenBook: (bookId: string) => void
   onAddToCart: (book: DashboardBook) => void
   onToast: (message: string, variant?: ToastVariant) => void
@@ -40,6 +41,7 @@ export function DashboardPage({
   onCatalog,
   onLibrary,
   onLogout,
+  onLogoutAll,
   onOpenBook,
   onAddToCart,
   onToast,
@@ -175,6 +177,7 @@ export function DashboardPage({
             onUserUpdated={(updated) => {
               onUserUpdated?.(updated)
             }}
+            onLogoutAll={onLogoutAll}
             onToast={onToast}
           />
         ) : loading ? (
