@@ -87,7 +87,6 @@ import { RegisterPage } from "@/features/auth/pages/RegisterPage"
 import { AuthGuard } from "@/features/auth/components/AuthGuard"
 import { RoleGuard } from "@/features/auth/components/RoleGuard"
 import {
-  forgotPassword,
   getCachedUser,
   getCurrentUser,
   logout,
@@ -117,7 +116,11 @@ import {
 } from "@/features/catalog/catalog.constants"
 import { BookDetailPage } from "@/features/book-details"
 import { getBookDetail } from "@/features/book-details/book-details.api"
-import { EpubWebReader } from "@/features/reader"
+import {
+  buildReaderUrl,
+  EpubWebReader,
+  isBookCompleted,
+} from "@/features/reader"
 import { formatPrice, handleCoverError } from "@/features/catalog/catalog.utils"
 import { BookCard } from "@/features/catalog/components/BookCard"
 import { RatingStars } from "@/features/catalog/components/RatingStars"
@@ -244,10 +247,12 @@ export default function App({
   initialView = "home",
   initialBookSlug,
   initialReaderSlug,
+  initialReaderRestart = false,
 }: {
   initialView?: View
   initialBookSlug?: string
   initialReaderSlug?: string
+  initialReaderRestart?: boolean
 }) {
   const router = useRouter()
   const [view, setView] = useState<View>(initialView)
@@ -257,6 +262,8 @@ export default function App({
   const [currentReaderSlug, setCurrentReaderSlug] = useState<string | null>(
     initialReaderSlug ?? null,
   )
+  const [readerStartFromBeginning, setReaderStartFromBeginning] =
+    useState<boolean>(initialReaderRestart)
   const [readerBookData, setReaderBookData] = useState<Book | null>(null)
   const [readerLoading, setReaderLoading] = useState(false)
   const [readerError, setReaderError] = useState<string | null>(null)
@@ -281,6 +288,7 @@ export default function App({
     setReaderBookData(null)
     setReaderBookId(null)
     setCurrentReaderSlug(null)
+    setReaderStartFromBeginning(false)
     setUserMenuOpen(false)
     setMobileMenuOpen(false)
   }, [])
@@ -551,9 +559,10 @@ export default function App({
   useEffect(() => {
     if (initialReaderSlug) {
       setCurrentReaderSlug(initialReaderSlug)
+      setReaderStartFromBeginning(initialReaderRestart)
       setView("reader")
     }
-  }, [initialReaderSlug])
+  }, [initialReaderSlug, initialReaderRestart])
 
   useEffect(() => {
     if (view !== "reader") return
@@ -1062,7 +1071,11 @@ export default function App({
       console.warn("[Admin API] Synchronisation statut commande:", err)
     }
   }
-  const startReading = (bookId: string, slug?: string) => {
+  const startReading = (
+    bookId: string,
+    slug?: string,
+    options?: { restart?: boolean },
+  ) => {
     const book =
       books.find((b) => b.id === bookId || (slug && b.slug === slug)) ||
       purchasedBooks.find((b) => b.id === bookId || (slug && b.slug === slug))
@@ -1075,6 +1088,11 @@ export default function App({
       setCurrentReaderSlug(targetSlug)
     }
 
+    if (options?.restart) {
+      openReaderAt(bookId, 0, targetSlug, { restart: true })
+      return
+    }
+
     const saved = progress[bookId]
     if (saved !== undefined && saved > 0 && book) {
       setResumePrompt({ book, chapter: saved })
@@ -1083,8 +1101,15 @@ export default function App({
     openReaderAt(bookId, saved ?? 0, targetSlug)
   }
 
-  const openReaderAt = (bookId: string, chapter: number, slug?: string) => {
+  const openReaderAt = (
+    bookId: string,
+    chapter: number,
+    slug?: string,
+    options?: { restart?: boolean },
+  ) => {
+    const shouldRestart = Boolean(options?.restart)
     setReaderBookId(bookId)
+    setReaderStartFromBeginning(shouldRestart)
     setCurrentChapter(chapter)
     setChapterListOpen(false)
     setResumePrompt(null)
@@ -1096,7 +1121,7 @@ export default function App({
       purchasedBooks.find((book) => book.id === bookId)?.slug
     if (targetSlug) {
       setCurrentReaderSlug(targetSlug)
-      router.push(`/reader/${targetSlug}`)
+      router.push(buildReaderUrl(targetSlug, { restart: shouldRestart }))
     }
   }
 
@@ -1372,24 +1397,11 @@ export default function App({
           onSuccess={handleAuthenticated}
           onError={showAuthError}
           onForgotPassword={(email) => {
-            if (!email.trim()) {
-              showAuthError("Saisissez votre e-mail avant de continuer.")
-              return
-            }
-            void forgotPassword(email)
-              .then((message) =>
-                showToast(
-                  message?.trim() || "Si ce compte existe, un e-mail a été envoyé.",
-                  "default",
-                ),
-              )
-              .catch((error) =>
-                showAuthError(
-                  error instanceof Error
-                    ? error.message
-                    : "Impossible de lancer la récupération.",
-                ),
-              )
+            const trimmed = email.trim()
+            const target = trimmed
+              ? `/mot-de-passe-oublie?email=${encodeURIComponent(trimmed)}`
+              : "/mot-de-passe-oublie"
+            router.push(target)
           }}
         />
         {toast && (
@@ -1595,7 +1607,9 @@ export default function App({
       <EpubWebReader
         book={readerBook}
         currentUser={sessionUser}
+        startFromBeginning={readerStartFromBeginning}
         onClose={() => {
+          setReaderStartFromBeginning(false)
           void refreshLibrary()
           go("library")
         }}
@@ -2413,8 +2427,8 @@ export default function App({
                         const status = (b as any).reading_status
                         const s = (b as any).progress_percent ?? progress[b.id]
                         return (
-                          status === "reading" ||
-                          (s !== undefined && s > 0 && s < 100)
+                          !isBookCompleted(status, s) &&
+                          (status === "reading" || (s !== undefined && s > 0))
                         )
                       }).length
                     }`,
@@ -2426,10 +2440,7 @@ export default function App({
                       libraryBooks.filter((b) => {
                         const status = (b as any).reading_status
                         const s = (b as any).progress_percent ?? progress[b.id]
-                        return (
-                          status === "finished" ||
-                          (s !== undefined && s >= 100)
-                        )
+                        return isBookCompleted(status, s)
                       }).length
                     }`,
                   },
@@ -2485,12 +2496,11 @@ export default function App({
                       : progress[book.id] !== undefined
                         ? Number(progress[book.id])
                         : undefined
-                  const completed =
-                    readingStatus === "finished" ||
-                    (progressPct !== undefined && progressPct >= 100)
+                  const completed = isBookCompleted(readingStatus, progressPct)
                   const started =
-                    readingStatus === "reading" ||
-                    (!completed && progressPct !== undefined && progressPct > 0)
+                    !completed &&
+                    (readingStatus === "reading" ||
+                      (progressPct !== undefined && progressPct > 0))
                   const pct =
                     progressPct !== undefined
                       ? Math.min(100, Math.max(0, Math.round(progressPct)))
@@ -2498,8 +2508,10 @@ export default function App({
                   return (
                     <div key={book.id} className="flex flex-col gap-lg">
                       <button
-                        onClick={() => startReading(book.id, book.slug)}
-                        aria-label={`Lire « ${book.title} »`}
+                        onClick={() =>
+                          startReading(book.id, book.slug, { restart: completed })
+                        }
+                        aria-label={`${completed ? "Relire" : "Lire"} « ${book.title} »`}
                         className="relative aspect-[2/3] rounded-corner-lg overflow-hidden border border-border-secondary shadow-sm bg-brand-tertiary group cursor-pointer"
                       >
                         <img
@@ -2514,7 +2526,7 @@ export default function App({
                               className="w-3.5 h-3.5"
                               aria-hidden="true"
                             />{" "}
-                            Lire
+                            {completed ? "Relire" : "Lire"}
                           </span>
                         </div>
                         {started && !completed && (
@@ -2536,7 +2548,7 @@ export default function App({
                           {book.author}
                         </span>
                       </div>
-                      {started && (
+                      {(started || completed) && (
                         <div className="flex flex-col gap-xs">
                           <div className="flex items-center justify-between text-[11px] font-medium text-text-tertiary">
                             <span>{completed ? "Terminé" : `Lu à ${pct} %`}</span>
@@ -2564,7 +2576,9 @@ export default function App({
                             <BookText className="w-4 h-4" />
                           )
                         }
-                        onClick={() => startReading(book.id, book.slug)}
+                        onClick={() =>
+                          startReading(book.id, book.slug, { restart: completed })
+                        }
                       >
                         {completed
                           ? "Relire"
@@ -2587,12 +2601,11 @@ export default function App({
                       : progress[book.id] !== undefined
                         ? Number(progress[book.id])
                         : undefined
-                  const completed =
-                    readingStatus === "finished" ||
-                    (progressPct !== undefined && progressPct >= 100)
+                  const completed = isBookCompleted(readingStatus, progressPct)
                   const started =
-                    readingStatus === "reading" ||
-                    (!completed && progressPct !== undefined && progressPct > 0)
+                    !completed &&
+                    (readingStatus === "reading" ||
+                      (progressPct !== undefined && progressPct > 0))
                   const pct =
                     progressPct !== undefined
                       ? Math.min(100, Math.max(0, Math.round(progressPct)))
@@ -2605,8 +2618,10 @@ export default function App({
                       <div className="flex items-center gap-lg min-w-0 flex-1">
                         <button
                           type="button"
-                          onClick={() => startReading(book.id, book.slug)}
-                          aria-label={`Lire « ${book.title} »`}
+                          onClick={() =>
+                            startReading(book.id, book.slug, { restart: completed })
+                          }
+                          aria-label={`${completed ? "Relire" : "Lire"} « ${book.title} »`}
                           className="relative w-16 sm:w-20 aspect-[2/3] shrink-0 rounded-corner-md overflow-hidden border border-border-secondary bg-brand-tertiary shadow-xs group cursor-pointer"
                         >
                           <img
@@ -2669,7 +2684,7 @@ export default function App({
                             {book.chapters?.length ? ` · ${book.chapters.length} chapitres` : ""}
                           </p>
 
-                          {started && (
+                          {(started || completed) && (
                             <div className="mt-xs max-w-xs flex items-center gap-sm">
                               <div
                                 className="h-1.5 flex-1 rounded-corner-full bg-brand-tertiary overflow-hidden"
@@ -2700,7 +2715,9 @@ export default function App({
                               <BookText className="w-4 h-4" />
                             )
                           }
-                          onClick={() => startReading(book.id, book.slug)}
+                          onClick={() =>
+                            startReading(book.id, book.slug, { restart: completed })
+                          }
                         >
                           {completed
                             ? "Relire"
@@ -3103,7 +3120,11 @@ export default function App({
               </Button>
               <Button
                 variant="neutral"
-                onClick={() => openReaderAt(resumePrompt.book.id, 0)}
+                onClick={() =>
+                  openReaderAt(resumePrompt.book.id, 0, resumePrompt.book.slug, {
+                    restart: true,
+                  })
+                }
               >
                 Recommencer depuis le début
               </Button>

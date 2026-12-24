@@ -3,6 +3,25 @@ export type LoginFormValues = {
   password: string
 }
 
+export type ForgotPasswordFormValues = {
+  email: string
+}
+
+export type ResetPasswordFormValues = {
+  newPassword: string
+  confirmPassword: string
+}
+
+export type ResetPasswordPayload = {
+  token: string
+  new_password: string
+}
+
+export type ResetPasswordApiResponse = {
+  success: boolean
+  message: string
+}
+
 export type RegisterFormValues = {
   firstName: string
   lastName: string

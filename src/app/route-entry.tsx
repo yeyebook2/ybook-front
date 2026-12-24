@@ -4,10 +4,12 @@ export function RouteEntry({
   view = "home",
   bookSlug,
   readerSlug,
+  readerRestart = false,
 }: {
   view?: View
   bookSlug?: string
   readerSlug?: string
+  readerRestart?: boolean
 }) {
   return (
     <App
@@ -15,6 +17,7 @@ export function RouteEntry({
       initialView={view}
       initialBookSlug={bookSlug}
       initialReaderSlug={readerSlug}
+      initialReaderRestart={readerRestart}
     />
   )
 }

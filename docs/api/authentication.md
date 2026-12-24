@@ -13,6 +13,7 @@ POST /api/v1/auth/refresh
 POST /api/v1/auth/logout
 POST /api/v1/auth/logout-all
 POST /api/v1/auth/forgot-password
+POST /api/v1/auth/reset-password
 GET  /api/v1/auth/me
 PUT  /api/v1/auth/me
 POST /api/v1/auth/change-password
@@ -79,8 +80,42 @@ POST /api/v1/auth/logout-all
 - En cas de succès, le frontend purge l'état utilisateur local (`yeyebook-auth-user`, `ybook-user-phone` et états mémoire) puis redirige vers `/login`.
 - Parallèlement, lors d'un appel à `POST /api/v1/auth/change-password`, le backend révoque automatiquement les autres appareils sous 15 minutes tout en conservant l'appareil courant connecté.
 
+## Mot de passe oublié
+
+```http
+POST /api/v1/auth/forgot-password
+```
+
+```json
+{
+  "email": "aminata@example.com"
+}
+```
+
+- Réponse `200` : identique que le compte existe ou non (anti-énumération). Le frontend affiche « Si un compte existe, un e-mail a été envoyé. » et rappelle la validité de 30 minutes du lien.
+- Réponse `429` : trop de demandes. Le frontend affiche « Trop de demandes. Réessayez plus tard. » et active un compte à rebours si l’en-tête `Retry-After` est présent.
+
+## Réinitialisation du mot de passe
+
+```http
+POST /api/v1/auth/reset-password
+```
+
+```json
+{
+  "token": "jeton-recu-par-email",
+  "new_password": "nouveau-mot-de-passe"
+}
+```
+
+- Consommé par la page `/reinitialiser-mot-de-passe?token=...`.
+- Le nouveau mot de passe doit contenir entre `8` et `128` caractères (confirmé côté frontend via un second champ qui n’est pas envoyé).
+- Réponse `200` : réinitialisation validée ; le backend déconnecte tous les appareils, le frontend purge le cache local (`yeyebook-auth-user`, `ybook-user-phone`), affiche un message de succès et redirige vers `/login`.
+- Réponse `400` avec le code `INVALID_RESET_TOKEN` : le lien est expiré (30 minutes) ou déjà utilisé. Le frontend affiche un écran dédié expliquant l’erreur et proposant un bouton vers `/mot-de-passe-oublie` pour refaire une demande.
+- Réponse `429` : affiche « Trop de demandes. Réessayez plus tard. ».
+
 ## Erreurs
 
-L’API doit renvoyer un message exploitable. Codes métier recommandés : `INVALID_CREDENTIALS`, `EMAIL_ALREADY_USED`, `PHONE_ALREADY_USED`, `VALIDATION_ERROR`, `AUTH_RATE_LIMITED` et `UNAUTHENTICATED`.
+L’API doit renvoyer un message exploitable. Codes métier recommandés : `INVALID_CREDENTIALS`, `INVALID_RESET_TOKEN`, `EMAIL_ALREADY_USED`, `PHONE_ALREADY_USED`, `VALIDATION_ERROR`, `AUTH_RATE_LIMITED` et `UNAUTHENTICATED`.
 
 Le frontend affiche les erreurs par toast et ne crée aucune session locale de remplacement.

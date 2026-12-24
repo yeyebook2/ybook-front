@@ -46,6 +46,7 @@ type CollectionResponse<T,> = {
 }
 
 import { apiClient } from "@/lib/api-client"
+import { isBookCompleted } from "@/features/reader/reading-progress.utils"
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return apiClient<T>(path, {
@@ -135,7 +136,10 @@ async function loadProductionDashboard(
   )
 
   const continueReading = libraryBooks
-    .filter((book) => (book.progress ?? 0) > 0 && (book.progress ?? 0) < 100)
+    .filter((book) => {
+      const pct = book.progress_percent ?? book.progress ?? 0
+      return !isBookCompleted(book.reading_status, pct) && pct > 0
+    })
     .slice(0, 4)
 
   const recommendations = booksResponse.items
@@ -151,12 +155,15 @@ async function loadProductionDashboard(
   const achetes = libraryData.stats?.books ?? libraryData.total ?? libraryBooks.length
   const enCours =
     libraryData.stats?.reading ??
-    libraryBooks.filter(
-      (i) => (i.progress ?? 0) > 0 && (i.progress ?? 0) < 100,
-    ).length
+    libraryBooks.filter((i) => {
+      const pct = i.progress_percent ?? i.progress ?? 0
+      return !isBookCompleted(i.reading_status, pct) && pct > 0
+    }).length
   const termines =
     libraryData.stats?.finished ??
-    libraryBooks.filter((i) => (i.progress ?? 0) >= 100).length
+    libraryBooks.filter((i) =>
+      isBookCompleted(i.reading_status, i.progress_percent ?? i.progress),
+    ).length
 
   return {
     user,
@@ -217,7 +224,7 @@ export async function getLibrary(): Promise<LibraryResponse> {
         raw.reading_status ??
         raw.book?.reading_status ??
         base.reading_status ??
-        (base.progress !== undefined && base.progress >= 100
+        (isBookCompleted(undefined, base.progress)
           ? "finished"
           : base.progress !== undefined && base.progress > 0
             ? "reading"

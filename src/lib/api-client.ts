@@ -98,7 +98,9 @@ export async function apiClient<T>(
       normalizedPath === "/auth/login" ||
       normalizedPath === "/auth/register" ||
       normalizedPath === "/auth/refresh" ||
-      normalizedPath === "/auth/logout"
+      normalizedPath === "/auth/logout" ||
+      normalizedPath === "/auth/forgot-password" ||
+      normalizedPath === "/auth/reset-password"
 
     if (response.status === 401 && !skipAutoRefresh && !isRetry && !isAuthEndpoint) {
       const refreshed = await executeSessionRefresh()

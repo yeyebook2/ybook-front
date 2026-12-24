@@ -6,4 +6,4 @@ Le frontend valide l’e-mail et le mot de passe, puis appelle `POST /api/v1/aut
 
 En cas d’échec réseau, de configuration absente ou de réponse non valide, un toast d’erreur est affiché. Aucun utilisateur de démonstration et aucune session locale ne sont créés.
 
-Le lien Mot de passe oublié appelle `POST /api/v1/auth/forgot-password` et affiche le message retourné.
+Le lien Mot de passe oublié redirige vers la page dédiée `/mot-de-passe-oublie` (en pré-remplissant l’e-mail saisi via `?email=...` le cas échéant), qui consomme `POST /api/v1/auth/forgot-password`.

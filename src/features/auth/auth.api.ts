@@ -10,6 +10,8 @@ import type {
   AuthUser,
   LoginFormValues,
   RegisterFormValues,
+  ResetPasswordApiResponse,
+  ResetPasswordPayload,
 } from "./types"
 
 const API_BASE_URL = getPublicApiBaseUrl()
@@ -189,12 +191,124 @@ export async function register(
   return res
 }
 
+export const FORGOT_PASSWORD_SUCCESS_MESSAGE =
+  "Si un compte existe, un e-mail a été envoyé."
+export const RATE_LIMIT_ERROR_MESSAGE =
+  "Trop de demandes. Réessayez plus tard."
+export const INVALID_RESET_TOKEN_MESSAGE =
+  "Ce lien de réinitialisation est expiré (valable 30 minutes) ou a déjà été utilisé."
+export const RESET_PASSWORD_SUCCESS_MESSAGE =
+  "Votre mot de passe a été réinitialisé avec succès."
+
+const FORGOT_PASSWORD_FALLBACK_ERROR =
+  "Impossible d’envoyer la demande pour le moment. Veuillez réessayer."
+const RESET_PASSWORD_FALLBACK_ERROR =
+  "Impossible de réinitialiser votre mot de passe pour le moment. Veuillez réessayer."
+
 export async function forgotPassword(email: string): Promise<string> {
-  const payload = await request<{ message?: string }>("/auth/forgot-password", {
-    method: "POST",
-    body: JSON.stringify({ email: email.trim() }),
-  })
-  return payload.message ?? "Si ce compte existe, un e-mail a été envoyé."
+  try {
+    const payload = await apiClient<{ message?: string; success?: boolean } | null>(
+      "/auth/forgot-password",
+      {
+        method: "POST",
+        body: JSON.stringify({ email: email.trim() }),
+        fallbackErrorMessage: FORGOT_PASSWORD_FALLBACK_ERROR,
+      },
+    )
+    return payload?.message?.trim() || FORGOT_PASSWORD_SUCCESS_MESSAGE
+  } catch (err: unknown) {
+    if (
+      err instanceof ApiError &&
+      (err.status === 429 ||
+        err.code === "AUTH_RATE_LIMITED" ||
+        err.code === "TOO_MANY_REQUESTS")
+    ) {
+      throw new ApiError(RATE_LIMIT_ERROR_MESSAGE, {
+        code: err.code || "AUTH_RATE_LIMITED",
+        status: 429,
+        retryAfter: err.retryAfter,
+        details: err.details,
+      })
+    }
+    throw err
+  }
+}
+
+/**
+ * Réinitialise le mot de passe à l'aide d'un jeton reçu par e-mail
+ * via POST /api/v1/auth/reset-password. En cas de succès (200), le backend
+ * révoque toutes les sessions actives : on purge donc aussi le cache local.
+ */
+export async function resetPassword(
+  data: ResetPasswordPayload,
+): Promise<ResetPasswordApiResponse> {
+  try {
+    const payload = await apiClient<{ success?: boolean; message?: string } | null>(
+      "/auth/reset-password",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          token: data.token.trim(),
+          new_password: data.new_password,
+        }),
+        fallbackErrorMessage: RESET_PASSWORD_FALLBACK_ERROR,
+      },
+    )
+    clearLocalAuthCache()
+    return {
+      success: payload?.success !== false,
+      message: payload?.message?.trim() || RESET_PASSWORD_SUCCESS_MESSAGE,
+    }
+  } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      const isInvalidToken =
+        err.code === "INVALID_RESET_TOKEN" ||
+        (err.status === 400 && err.message.trim() === "INVALID_RESET_TOKEN")
+
+      if (isInvalidToken) {
+        const backendMessage = err.message.trim()
+        const readableMessage =
+          backendMessage &&
+          backendMessage !== "INVALID_RESET_TOKEN" &&
+          backendMessage !== RESET_PASSWORD_FALLBACK_ERROR
+            ? backendMessage
+            : INVALID_RESET_TOKEN_MESSAGE
+
+        throw new ApiError(readableMessage, {
+          code: "INVALID_RESET_TOKEN",
+          status: err.status ?? 400,
+          details: err.details,
+        })
+      }
+
+      if (
+        err.status === 429 ||
+        err.code === "AUTH_RATE_LIMITED" ||
+        err.code === "TOO_MANY_REQUESTS"
+      ) {
+        throw new ApiError(RATE_LIMIT_ERROR_MESSAGE, {
+          code: err.code || "AUTH_RATE_LIMITED",
+          status: 429,
+          retryAfter: err.retryAfter,
+          details: err.details,
+        })
+      }
+
+      if (err.status === 422 || err.code === "VALIDATION_ERROR") {
+        const backendMessage = err.message.trim()
+        const readableMessage =
+          backendMessage && backendMessage !== RESET_PASSWORD_FALLBACK_ERROR
+            ? backendMessage
+            : "Le mot de passe doit contenir entre 8 et 128 caractères."
+        throw new ApiError(readableMessage, {
+          code: err.code || "VALIDATION_ERROR",
+          status: 422,
+          details: err.details,
+        })
+      }
+    }
+    throw err
+  }
 }
 
 export async function refreshSession(): Promise<boolean> {

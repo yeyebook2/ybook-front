@@ -27,6 +27,7 @@ import {
   getBookReadingProgress,
   saveBookReadingProgress,
 } from "@/features/dashboard/dashboard.api"
+import { shouldPersistReadingProgress } from "./reading-progress.utils"
 
 const API_BASE_URL = getPublicApiBaseUrl()
 
@@ -130,6 +131,7 @@ interface TocItem {
 interface EpubWebReaderProps {
   book: Book
   currentUser: AuthUser | null
+  startFromBeginning?: boolean
   onClose: () => void
   onToast?: (message: string, variant?: "default" | "success" | "warning" | "error") => void
 }
@@ -137,6 +139,7 @@ interface EpubWebReaderProps {
 export function EpubWebReader({
   book,
   currentUser,
+  startFromBeginning = false,
   onClose,
   onToast,
 }: EpubWebReaderProps) {
@@ -168,6 +171,7 @@ export function EpubWebReader({
   const lastSavedRef = useRef<{ cfi: string; time: number }>({ cfi: "", time: 0 })
   const locationsReadyRef = useRef<boolean>(false)
   const isInitialRelocateRef = useRef<boolean>(true)
+  const hasUserNavigatedRef = useRef<boolean>(false)
   const initialSavedPercentRef = useRef<number | null>(null)
   const initialSavedCfiRef = useRef<string | null>(null)
 
@@ -269,34 +273,30 @@ export function EpubWebReader({
   // Envoi throttlé de la progression
   const throttledSaveProgress = useCallback(
     (cfi: string, percent: number) => {
-      // 1. N'envoie rien tant que book.locations.generate() n'est pas terminé
-      if (!locationsReadyRef.current) {
-        return
-      }
-
-      // 2. Ignore le tout premier relocated, qui correspond au chargement de la position sauvegardée
       if (isInitialRelocateRef.current) {
         isInitialRelocateRef.current = false
         return
       }
 
-      // 3. Sécurité anti-écrasement : ne jamais envoyer percent: 0 si le livre a une progression positive enregistrée
-      if (
-        percent === 0 &&
-        initialSavedPercentRef.current !== null &&
-        initialSavedPercentRef.current > 0
-      ) {
-        return
-      }
-
       const now = Date.now()
-      // Enregistrement au plus toutes les 3 secondes si le CFI change
-      if (lastSavedRef.current.cfi !== cfi && now - lastSavedRef.current.time > 3000) {
+      const canSave = shouldPersistReadingProgress({
+        locationsReady: locationsReadyRef.current,
+        isInitialRelocate: isInitialRelocateRef.current,
+        percent,
+        initialSavedPercent: initialSavedPercentRef.current,
+        startFromBeginning,
+        cfi,
+        lastSavedCfi: lastSavedRef.current.cfi,
+        nowMs: now,
+        lastSavedTimeMs: lastSavedRef.current.time,
+      })
+
+      if (canSave) {
         lastSavedRef.current = { cfi, time: now }
         void saveBookReadingProgress(book.id, { cfi, percent })
       }
     },
-    [book.id],
+    [book.id, startFromBeginning],
   )
 
   const [retryTrigger, setRetryTrigger] = useState(0)
@@ -367,28 +367,35 @@ export function EpubWebReader({
       setErrorMessage(null)
       locationsReadyRef.current = false
       isInitialRelocateRef.current = true
+      hasUserNavigatedRef.current = false
       initialSavedPercentRef.current = null
       initialSavedCfiRef.current = null
+      lastSavedRef.current = { cfi: "", time: 0 }
+      if (startFromBeginning) {
+        setProgressPercent(0)
+      }
 
       try {
         setLoadingStatus("Initialisation du lecteur ePub...")
         const epubModule = await import("epubjs")
         const ePub = (epubModule as any).default || epubModule
 
-        // 1. Récupérer la dernière progression sauvegardée
+        // 1. Récupérer la dernière progression sauvegardée (sauf en mode « Relire »)
         let savedCfi: string | undefined
-        try {
-          const progressRes = await getBookReadingProgress(book.id)
-          if (progressRes.cfi) {
-            savedCfi = progressRes.cfi
-            initialSavedCfiRef.current = progressRes.cfi
-            lastSavedRef.current = { cfi: progressRes.cfi, time: Date.now() }
-          }
-          if (progressRes.percent !== undefined) {
-            initialSavedPercentRef.current = progressRes.percent
-            setProgressPercent(progressRes.percent)
-          }
-        } catch {}
+        if (!startFromBeginning) {
+          try {
+            const progressRes = await getBookReadingProgress(book.id)
+            if (progressRes.cfi) {
+              savedCfi = progressRes.cfi
+              initialSavedCfiRef.current = progressRes.cfi
+              lastSavedRef.current = { cfi: progressRes.cfi, time: Date.now() }
+            }
+            if (progressRes.percent !== undefined) {
+              initialSavedPercentRef.current = progressRes.percent
+              setProgressPercent(progressRes.percent)
+            }
+          } catch {}
+        }
 
         // 2. Tenter la lecture chapitre par chapitre via /files/
         setLoadingStatus("Connexion aux chapitres du livre...")
@@ -796,15 +803,25 @@ export function EpubWebReader({
               if (isInitialRelocateRef.current) {
                 isInitialRelocateRef.current = false
               } else {
+                hasUserNavigatedRef.current = true
                 const pct = computeBookProgress(location, bookInstance)
                 setProgressPercent(pct)
                 throttledSaveProgress(cfi, pct)
               }
             } else {
-              // Chargement initial avant que locations ne soit prêt : ignorer ce premier relocated
-              isInitialRelocateRef.current = false
-              // Préserver le pourcentage initial si connu
-              if (initialSavedPercentRef.current !== null && initialSavedPercentRef.current > 0) {
+              if (isInitialRelocateRef.current) {
+                // Chargement initial avant que locations ne soit prêt : ignorer ce premier relocated
+                isInitialRelocateRef.current = false
+              } else {
+                // L'utilisateur a navigué avant la fin de locations.generate()
+                hasUserNavigatedRef.current = true
+              }
+              // Préserver le pourcentage initial si connu (hors mode « Relire »)
+              if (
+                !startFromBeginning &&
+                initialSavedPercentRef.current !== null &&
+                initialSavedPercentRef.current > 0
+              ) {
                 setProgressPercent(initialSavedPercentRef.current)
               }
             }
@@ -828,9 +845,9 @@ export function EpubWebReader({
           } catch {}
         })
 
-        // 9. Afficher le livre (au CFI sauvegardé ou au début)
+        // 9. Afficher le livre (au CFI sauvegardé, ou au tout début en mode « Relire »)
         setLoadingStatus("Affichage des pages...")
-        if (savedCfi) {
+        if (savedCfi && !startFromBeginning) {
           try {
             await renditionInstance.display(savedCfi)
           } catch (cfiErr) {
@@ -839,6 +856,21 @@ export function EpubWebReader({
           }
         } else {
           await renditionInstance.display()
+        }
+
+        // Nettoyer ?restart=1 de l'URL après ouverture au début pour qu'un rechargement ultérieur reprenne à la nouvelle position
+        if (startFromBeginning && typeof window !== "undefined") {
+          try {
+            const currentUrl = new URL(window.location.href)
+            if (
+              currentUrl.pathname.startsWith("/reader/") &&
+              currentUrl.searchParams.has("restart")
+            ) {
+              currentUrl.searchParams.delete("restart")
+              const cleanUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`
+              window.history.replaceState(window.history.state, "", cleanUrl)
+            }
+          } catch {}
         }
 
         // Forcer l'application du thème sur le viewer et les iframes dès l'affichage
@@ -857,11 +889,15 @@ export function EpubWebReader({
               if (currentLoc) {
                 const precisePct = computeBookProgress(currentLoc, bookInstance)
                 if (
+                  startFromBeginning ||
                   precisePct > 0 ||
                   initialSavedPercentRef.current === null ||
                   initialSavedPercentRef.current === 0
                 ) {
                   setProgressPercent(precisePct)
+                }
+                if (hasUserNavigatedRef.current && currentLoc.start?.cfi) {
+                  throttledSaveProgress(currentLoc.start.cfi, precisePct)
                 }
               }
             } catch {}
@@ -900,7 +936,7 @@ export function EpubWebReader({
         } catch {}
       }
     }
-  }, [book.id, retryTrigger])
+  }, [book.id, retryTrigger, startFromBeginning])
 
   // Mise à jour réactive du thème
   useEffect(() => {
@@ -917,12 +953,14 @@ export function EpubWebReader({
   // Navigation page précédente / suivante
   const handlePrev = useCallback(() => {
     if (renditionRef.current) {
+      hasUserNavigatedRef.current = true
       renditionRef.current.prev()
     }
   }, [])
 
   const handleNext = useCallback(() => {
     if (renditionRef.current) {
+      hasUserNavigatedRef.current = true
       renditionRef.current.next()
     }
   }, [])
@@ -941,6 +979,7 @@ export function EpubWebReader({
   // Sauter à un chapitre de la TOC
   const handleGoToChapter = (href: string) => {
     if (renditionRef.current) {
+      hasUserNavigatedRef.current = true
       renditionRef.current.display(href)
       setChapterListOpen(false)
     }

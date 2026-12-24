@@ -114,4 +114,162 @@ describe("MÉTIER : Progression de Lecture et États de Bibliothèque", () => {
     expect(clamp(100)).toBe(100)
     expect(clamp(105)).toBe(100)
   })
+
+  it("READ-06 : Un livre à 99% ou plus (ou reading_status='finished') est considéré terminé et affiche 'Relire'", async () => {
+    const { isBookCompleted, getLibraryCardProgressState } = await import(
+      "@/features/reader/reading-progress.utils"
+    )
+
+    expect(isBookCompleted("finished", 99)).toBe(true)
+    expect(isBookCompleted("reading", 99)).toBe(true)
+    expect(isBookCompleted(undefined, 99)).toBe(true)
+    expect(isBookCompleted("reading", 98.9)).toBe(false)
+    expect(isBookCompleted("not_started", 0)).toBe(false)
+
+    const cardAt99 = getLibraryCardProgressState({
+      reading_status: "reading",
+      progress_percent: 99,
+    })
+    expect(cardAt99.completed).toBe(true)
+    expect(cardAt99.buttonLabel).toBe("Relire")
+    expect(cardAt99.badgeLabel).toBe("Terminé")
+  })
+
+  it("READ-07 : buildReaderUrl et shouldRestartFromSearchParam gèrent le paramètre ?restart=1 pour « Relire »", async () => {
+    const { buildReaderUrl, shouldRestartFromSearchParam } = await import(
+      "@/features/reader/reading-progress.utils"
+    )
+
+    expect(buildReaderUrl("the-ice-maiden")).toBe("/reader/the-ice-maiden")
+    expect(buildReaderUrl("the-ice-maiden", { restart: false })).toBe(
+      "/reader/the-ice-maiden",
+    )
+    expect(buildReaderUrl("the-ice-maiden", { restart: true })).toBe(
+      "/reader/the-ice-maiden?restart=1",
+    )
+
+    expect(shouldRestartFromSearchParam("1")).toBe(true)
+    expect(shouldRestartFromSearchParam("true")).toBe(true)
+    expect(shouldRestartFromSearchParam(["1"])).toBe(true)
+    expect(shouldRestartFromSearchParam("0")).toBe(false)
+    expect(shouldRestartFromSearchParam("false")).toBe(false)
+    expect(shouldRestartFromSearchParam(undefined)).toBe(false)
+    expect(shouldRestartFromSearchParam(null)).toBe(false)
+  })
+
+  it("READ-08 : Mode « Relire » (startFromBeginning=true) ignore la position précédente puis sauvegarde normalement au fil de la lecture", async () => {
+    const { shouldPersistReadingProgress } = await import(
+      "@/features/reader/reading-progress.utils"
+    )
+
+    // 1. Tant que locations.generate() n'est pas prêt : aucun PUT
+    expect(
+      shouldPersistReadingProgress({
+        locationsReady: false,
+        isInitialRelocate: false,
+        percent: 2,
+        initialSavedPercent: null,
+        startFromBeginning: true,
+        cfi: "epubcfi(/6/2!/4/2)",
+        lastSavedCfi: "",
+        nowMs: 5000,
+        lastSavedTimeMs: 0,
+      }),
+    ).toBe(false)
+
+    // 2. Premier relocated d'ouverture initiale : aucun PUT prématuré
+    expect(
+      shouldPersistReadingProgress({
+        locationsReady: true,
+        isInitialRelocate: true,
+        percent: 0,
+        initialSavedPercent: null,
+        startFromBeginning: true,
+        cfi: "epubcfi(/6/2!/4/2)",
+        lastSavedCfi: "",
+        nowMs: 5000,
+        lastSavedTimeMs: 0,
+      }),
+    ).toBe(false)
+
+    // 3. L'utilisateur avance au début du livre (même à 0% ou 3%) : sauvegarde autorisée immédiatement
+    expect(
+      shouldPersistReadingProgress({
+        locationsReady: true,
+        isInitialRelocate: false,
+        percent: 0,
+        initialSavedPercent: null,
+        startFromBeginning: true,
+        cfi: "epubcfi(/6/2!/4/4)",
+        lastSavedCfi: "",
+        nowMs: 5000,
+        lastSavedTimeMs: 0,
+      }),
+    ).toBe(true)
+
+    expect(
+      shouldPersistReadingProgress({
+        locationsReady: true,
+        isInitialRelocate: false,
+        percent: 3,
+        initialSavedPercent: null,
+        startFromBeginning: true,
+        cfi: "epubcfi(/6/4!/4/2)",
+        lastSavedCfi: "epubcfi(/6/2!/4/4)",
+        nowMs: 9000,
+        lastSavedTimeMs: 5000,
+      }),
+    ).toBe(true)
+
+    // 4. Throttling respecté sous 3 secondes
+    expect(
+      shouldPersistReadingProgress({
+        locationsReady: true,
+        isInitialRelocate: false,
+        percent: 5,
+        initialSavedPercent: null,
+        startFromBeginning: true,
+        cfi: "epubcfi(/6/4!/4/6)",
+        lastSavedCfi: "epubcfi(/6/4!/4/2)",
+        nowMs: 10500,
+        lastSavedTimeMs: 9000,
+      }),
+    ).toBe(false)
+  })
+
+  it("READ-09 : Mode reprise normale (startFromBeginning=false) conserve la protection anti-écrasement 99% -> 0%", async () => {
+    const { shouldPersistReadingProgress } = await import(
+      "@/features/reader/reading-progress.utils"
+    )
+
+    // En reprise normale avec 99% enregistrés, un 0% parasite reste bloqué
+    expect(
+      shouldPersistReadingProgress({
+        locationsReady: true,
+        isInitialRelocate: false,
+        percent: 0,
+        initialSavedPercent: 99,
+        startFromBeginning: false,
+        cfi: "epubcfi(/6/2!/4/2)",
+        lastSavedCfi: "epubcfi(/6/40!/4/2)",
+        nowMs: 10000,
+        lastSavedTimeMs: 1000,
+      }),
+    ).toBe(false)
+
+    // Une progression positive réelle est enregistrée normalement
+    expect(
+      shouldPersistReadingProgress({
+        locationsReady: true,
+        isInitialRelocate: false,
+        percent: 100,
+        initialSavedPercent: 99,
+        startFromBeginning: false,
+        cfi: "epubcfi(/6/42!/4/2)",
+        lastSavedCfi: "epubcfi(/6/40!/4/2)",
+        nowMs: 10000,
+        lastSavedTimeMs: 1000,
+      }),
+    ).toBe(true)
+  })
 })
