@@ -1241,7 +1241,7 @@ export default function App({
       <div>
         <div class="title">YéYéBook</div>
         <div style="font-size: 12px; color: #666; margin-top: 4px;">La plateforme des e-books africains francophones</div>
-        <div style="font-size: 12px; color: #999;">https://yeyebook.com</div>
+        <div style="font-size: 12px; color: #999;">https://www.yeyebook.africa</div>
       </div>
       <div style="text-align: right;">
         <div style="font-size: 16px; font-weight: 700;">Facture ${shortId}</div>
@@ -2912,9 +2912,76 @@ export default function App({
             <p className="text-label-sm text-white/70 leading-relaxed mb-md">
               La plateforme de lecture numérique dédiée aux littératures africaines francophones.
             </p>
+            <div className="flex flex-col gap-xs text-label-sm mb-md">
+              <a
+                href="https://www.yeyebook.africa"
+                className="text-white/85 hover:text-white transition-colors"
+              >
+                yeyebook.africa
+              </a>
+              <a
+                href="mailto:contact@yeyebook.africa"
+                className="text-white/60 hover:text-white transition-colors"
+              >
+                contact@yeyebook.africa
+              </a>
+            </div>
             <p className="text-video-title text-white/40">
-              © 2026 YéYéBook · Tous droits réservés
+              © 2026 YéYéBook (yeyebook.africa) · Tous droits réservés
             </p>
+          </div>
+        </div>
+        <div className="border-t border-white/10">
+          <div className="max-w-[1320px] mx-auto px-xl md:px-2xl py-xl flex flex-col gap-sm">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/45">
+              Disponible en Afrique francophone
+            </span>
+            <ul
+              className="flex flex-wrap items-center gap-x-md gap-y-xs text-video-title text-white/55"
+              aria-label="Pays d’Afrique francophone desservis"
+            >
+              {[
+                "Togo",
+                "Bénin",
+                "Côte d’Ivoire",
+                "Sénégal",
+                "Burkina Faso",
+                "Mali",
+                "Niger",
+                "Cameroun",
+                "Gabon",
+                "Congo",
+                "RD Congo",
+                "Guinée",
+                "Tchad",
+                "Centrafrique",
+                "Madagascar",
+                "Burundi",
+                "Rwanda",
+                "Mauritanie",
+                "Djibouti",
+                "Comores",
+                "Maroc",
+                "Tunisie",
+                "Algérie",
+              ].map((country, idx) => (
+                <li
+                  key={country}
+                  className={
+                    idx === 0
+                      ? "font-semibold text-white/90"
+                      : "text-white/55"
+                  }
+                >
+                  {idx > 0 && (
+                    <span className="mr-md text-white/25" aria-hidden="true">
+                      ·
+                    </span>
+                  )}
+                  {country}
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
       </footer>

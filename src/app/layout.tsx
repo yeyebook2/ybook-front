@@ -3,7 +3,7 @@ import type { ReactNode } from "react"
 import "./globals.css"
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://yeyebook.com"),
+  metadataBase: new URL("https://www.yeyebook.africa"),
   title: {
     default: "YéYéBook — Le nouveau souffle de la littérature africaine",
     template: "%s — YéYéBook",

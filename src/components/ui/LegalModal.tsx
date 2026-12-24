@@ -124,10 +124,10 @@ const CONTENT: Record<
           <p>
             <strong className="text-text-primary">E-mail support :</strong>{" "}
             <a
-              href="mailto:contact@yeyebook.com"
+              href="mailto:contact@yeyebook.africa"
               className="text-brand-primary font-medium hover:underline"
             >
-              contact@yeyebook.com
+              contact@yeyebook.africa
             </a>
           </p>
           <p>
@@ -136,7 +136,10 @@ const CONTENT: Record<
           </p>
           <p>
             <strong className="text-text-primary">Localisation :</strong>{" "}
-            Abidjan, Côte d'Ivoire &amp; Dakar, Sénégal.
+            Lomé, Togo — Disponible dans toute l’Afrique francophone (Togo, Bénin,
+            Côte d’Ivoire, Sénégal, Burkina Faso, Mali, Niger, Cameroun, Gabon,
+            Congo, RD Congo, Guinée, Tchad, Centrafrique, Madagascar, Burundi,
+            Rwanda, Mauritanie, Djibouti, Comores, Maroc, Tunisie, Algérie).
           </p>
         </div>
       </div>
@@ -240,7 +243,7 @@ const CONTENT: Record<
           <p>
             Vous pouvez à tout moment modifier vos informations dans votre espace
             « Mon profil » ou demander la suppression définitive de vos données
-            en écrivant à contact@yeyebook.com.
+            en écrivant à contact@yeyebook.africa.
           </p>
         </div>
       </div>
