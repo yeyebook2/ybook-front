@@ -133,6 +133,36 @@ describe("SEO : robots.txt, sitemap.xml & métadonnées Open Graph des fiches li
     expect(urls).toContain("https://www.yeyebook.africa/cgv")
   })
 
+  it("SEO-03b : sitemap.ts bascule automatiquement sur limit=20 si le backend rejette limit=50 (ex. 422)", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes("limit=50")) {
+        return {
+          ok: false,
+          status: 422,
+          json: async () => ({ detail: "limit must be <= 20" }),
+        } as unknown as Response
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          page: 1,
+          limit: 20,
+          total: 1,
+          total_pages: 1,
+          items: [{ slug: "roman-togo", published: true }],
+        }),
+      } as unknown as Response
+    })
+    globalThis.fetch = fetchMock
+
+    const { default: sitemap } = await import("@/app/sitemap")
+    const entries = await sitemap()
+    expect(entries.map((e) => e.url)).toContain(
+      "https://www.yeyebook.africa/books/roman-togo",
+    )
+  })
+
   it("SEO-04 : buildBookMetadata génère title, description courte, canonical et Open Graph (couverture) pour un livre", async () => {
     const { buildBookMetadata } = await import("@/lib/seo")
 

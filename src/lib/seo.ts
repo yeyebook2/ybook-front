@@ -140,14 +140,21 @@ export async function fetchPublishedBooksForSitemap(): Promise<
 
   const results: Array<{ slug: string; lastModified?: Date }> = []
   const seen = new Set<string>()
-  const limit = 100
-  const maxPages = 25
+  let limit = 50
+  const maxPages = 40
 
   for (let page = 1; page <= maxPages; page++) {
-    const url = `${apiBase}/api/v1/books?page=${page}&limit=${limit}`
-    const data = await fetchJsonWithTimeout<RawBooksListResponse>(url, 4500, {
+    let url = `${apiBase}/api/v1/books?page=${page}&limit=${limit}`
+    let data = await fetchJsonWithTimeout<RawBooksListResponse>(url, 4500, {
       noStore: true,
     })
+    if (!data && page === 1 && limit > 20) {
+      limit = 20
+      url = `${apiBase}/api/v1/books?page=${page}&limit=${limit}`
+      data = await fetchJsonWithTimeout<RawBooksListResponse>(url, 4500, {
+        noStore: true,
+      })
+    }
     if (!data) break
 
     const rawItems = data.items ?? data.books ?? []
