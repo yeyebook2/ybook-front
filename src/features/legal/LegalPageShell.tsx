@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { ArrowLeft, Info } from "lucide-react"
+import { ArrowLeft } from "lucide-react"
 
 import { Wordmark } from "@/components/brand/Wordmark"
 import {
@@ -112,19 +112,6 @@ export function LegalPageShell({ docKey }: LegalPageShellProps) {
             <p className="text-label text-text-secondary">{doc.subtitle}</p>
           </div>
         </div>
-
-        {doc.validationPendingNote && (
-          <div
-            role="note"
-            className="flex items-start gap-md rounded-corner-lg border border-amber-300/70 bg-amber-50/90 p-lg text-label-sm text-amber-950"
-          >
-            <Info
-              className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
-              aria-hidden="true"
-            />
-            <p>{doc.validationPendingNote}</p>
-          </div>
-        )}
 
         <article className="rounded-corner-xl border border-border-secondary bg-surface-bg p-xl shadow-xs sm:p-2xl md:p-3xl">
           {doc.renderContent()}

@@ -43,7 +43,6 @@ export const LEGAL_DOCUMENTS: Record<
     title: string
     subtitle: string
     metaDescription: string
-    validationPendingNote?: string
     renderContent: () => ReactNode
   }
 > = {
@@ -54,8 +53,6 @@ export const LEGAL_DOCUMENTS: Record<
     subtitle: "Modalités d’achat et d’accès aux e-books numériques sur YéYéBook",
     metaDescription:
       "Consultez les Conditions Générales de Vente de YéYéBook : prix transparents frais inclus, accès immédiat en ligne sans téléchargement, politique de remboursement et contact.",
-    validationPendingNote:
-      "Document préparé pour l’ouverture de YéYéBook — en attente de validation finale par la direction (M. Ahouloumi).",
     renderContent: () => (
       <div className="space-y-xl text-label-sm leading-relaxed text-text-secondary">
         <section className="space-y-xs">
@@ -180,8 +177,6 @@ export const LEGAL_DOCUMENTS: Record<
     subtitle: "Comment YéYéBook collecte, protège et traite vos données personnelles",
     metaDescription:
       "Politique de confidentialité YéYéBook : données collectées (nom, e-mail, téléphone, achats, progression), paiements sécurisés via FedaPay, suppression de compte et contact.",
-    validationPendingNote:
-      "Document préparé pour l’ouverture de YéYéBook — en attente de validation finale par la direction (M. Ahouloumi).",
     renderContent: () => (
       <div className="space-y-xl text-label-sm leading-relaxed text-text-secondary">
         <section className="space-y-xs">
@@ -296,8 +291,6 @@ export const LEGAL_DOCUMENTS: Record<
     subtitle: "Informations réglementaires relatives au site www.yeyebook.africa",
     metaDescription:
       "Mentions légales de YéYéBook (www.yeyebook.africa) : éditeur du site à Lomé (Togo), contact et hébergeurs Vercel et Hostinger.",
-    validationPendingNote:
-      "Les informations d’identification complète de l’éditeur (raison sociale, forme juridique, directeur de publication, adresse postale précise) doivent être confirmées et validées par M. Ahouloumi avant la mise en ligne officielle.",
     renderContent: () => (
       <div className="space-y-xl text-label-sm leading-relaxed text-text-secondary">
         <section className="space-y-xs">
@@ -313,28 +306,17 @@ export const LEGAL_DOCUMENTS: Record<
             <strong className="font-semibold text-text-primary">
               YéYéBook
             </strong>
-            .
+            , plateforme de distribution et de lecture numérique dédiée aux
+            littératures africaines francophones.
           </p>
           <div className="rounded-corner-lg border border-border-secondary bg-surface-secondary-bg p-lg space-y-xs">
             <p>
-              <strong className="text-text-primary">Nom commercial :</strong>{" "}
+              <strong className="text-text-primary">Éditeur :</strong>{" "}
               YéYéBook
             </p>
             <p>
-              <strong className="text-text-primary">
-                Raison sociale / Directeur de publication :
-              </strong>{" "}
-              <span className="italic text-text-tertiary">
-                Informations légales de l’éditeur à compléter et valider par M.
-                Ahouloumi
-              </span>
-            </p>
-            <p>
-              <strong className="text-text-primary">Adresse :</strong> Lomé,
-              Togo{" "}
-              <span className="italic text-text-tertiary">
-                (adresse postale complète à confirmer)
-              </span>
+              <strong className="text-text-primary">Localisation :</strong>{" "}
+              Lomé, Togo
             </p>
             <p>
               <strong className="text-text-primary">Contact :</strong>{" "}

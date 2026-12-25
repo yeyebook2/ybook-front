@@ -163,6 +163,54 @@ describe("SEO : robots.txt, sitemap.xml & métadonnées Open Graph des fiches li
     )
   })
 
+  it("SEO-03c : exclut strictement les livres fictifs de test du sitemap et les marque en noindex", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        page: 1,
+        limit: 50,
+        total: 3,
+        total_pages: 1,
+        items: [
+          { slug: "the-case-book-of-sherlok-holmes", published: true },
+          { slug: "pret-pour-la-lecture-2", published: true },
+          { slug: "vrai-roman-africain", published: true },
+        ],
+      }),
+    } as unknown as Response)
+
+    const { default: sitemap } = await import("@/app/sitemap")
+    const { buildBookMetadata } = await import("@/lib/seo")
+
+    const entries = await sitemap()
+    const urls = entries.map((e) => e.url)
+
+    expect(urls).toContain("https://www.yeyebook.africa/books/vrai-roman-africain")
+    expect(urls).not.toContain(
+      "https://www.yeyebook.africa/books/the-case-book-of-sherlok-holmes",
+    )
+    expect(urls).not.toContain(
+      "https://www.yeyebook.africa/books/pret-pour-la-lecture-2",
+    )
+
+    const testMeta = buildBookMetadata("pret-pour-la-lecture-2", {
+      slug: "pret-pour-la-lecture-2",
+      title: "Test",
+      author: "Test",
+      description: "Test",
+    })
+    expect(testMeta.robots).toEqual({ index: false, follow: false })
+
+    const realMeta = buildBookMetadata("vrai-roman-africain", {
+      slug: "vrai-roman-africain",
+      title: "Vrai Roman",
+      author: "Auteur",
+      description: "Description",
+    })
+    expect(realMeta.robots).toBeUndefined()
+  })
+
   it("SEO-04 : buildBookMetadata génère title, description courte, canonical et Open Graph (couverture) pour un livre", async () => {
     const { buildBookMetadata } = await import("@/lib/seo")
 

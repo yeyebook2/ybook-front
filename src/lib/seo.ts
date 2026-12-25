@@ -9,6 +9,17 @@ export const DEFAULT_SITE_DESCRIPTION =
   "Découvrez et lisez en ligne des e-books d’auteurs africains francophones. Paiement simple par Mobile Money, accès immédiat dans votre bibliothèque YéYéBook."
 export const DEFAULT_OG_IMAGE_PATH = "/brand/ybook-logo-primary.png"
 
+// Slugs de livres de test / sandbox à exclure strictement du sitemap et de l'indexation Google
+export const EXCLUDED_TEST_BOOK_SLUGS = new Set([
+  "the-case-book-of-sherlok-holmes",
+  "pret-pour-la-lecture-2",
+])
+
+export function isExcludedTestBookSlug(slug: string | undefined): boolean {
+  if (!slug) return false
+  return EXCLUDED_TEST_BOOK_SLUGS.has(slug.trim().toLowerCase())
+}
+
 export type SeoBookEntry = {
   slug: string
   title: string
@@ -102,6 +113,7 @@ function parseDate(value?: string): Date | undefined {
 
 function isPublishedBookRecord(book: RawBookRecord): boolean {
   if (!book.slug || !book.slug.trim()) return false
+  if (isExcludedTestBookSlug(book.slug)) return false
   if (book.published === false) return false
   if (book.status && book.status !== "published") return false
   return true
@@ -265,6 +277,10 @@ export function buildBookMetadata(
 ): Metadata {
   const canonicalPath = `/books/${encodeURIComponent(slug)}`
   const fullUrl = `${SITE_URL}${canonicalPath}`
+  const excludedTestBook = isExcludedTestBookSlug(slug)
+  const robotsConfig = excludedTestBook
+    ? { index: false, follow: false }
+    : undefined
 
   if (!book) {
     const fallbackDesc =
@@ -273,6 +289,7 @@ export function buildBookMetadata(
       title: "Fiche livre",
       description: fallbackDesc,
       alternates: { canonical: canonicalPath },
+      ...(robotsConfig ? { robots: robotsConfig } : {}),
       openGraph: {
         type: "book",
         siteName: SITE_NAME,
@@ -307,6 +324,7 @@ export function buildBookMetadata(
     title: pageTitle,
     description,
     alternates: { canonical: canonicalPath },
+    ...(robotsConfig ? { robots: robotsConfig } : {}),
     openGraph: {
       type: "book",
       siteName: SITE_NAME,
