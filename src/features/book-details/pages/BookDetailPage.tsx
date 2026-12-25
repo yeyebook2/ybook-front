@@ -113,7 +113,7 @@ export function BookDetailPage({
   }
 
   return (
-    <main className="animate-fade">
+    <div className="animate-fade">
       <script type="application/ld+json">
         {JSON.stringify(bookSchema).replace(/</g, "\\u003c")}
       </script>
@@ -280,6 +280,6 @@ export function BookDetailPage({
           />
         </div>
       </div>
-    </main>
+    </div>
   )
 }

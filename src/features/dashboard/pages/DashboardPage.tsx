@@ -4,11 +4,13 @@ import {
   CheckCircle2,
   LibraryBig,
   RefreshCw,
+  ShieldCheck,
   ShoppingBag,
   Sparkles,
 } from "lucide-react"
 
-import type { AuthUser } from "@/features/auth/types"
+import { isAdminUser } from "@/features/auth/auth.api"
+import type { AuthUser, DeleteAccountPayload } from "@/features/auth/types"
 
 import { getDashboard } from "../dashboard.api"
 import { ContinueReadingCard } from "../components/ContinueReadingCard"
@@ -27,8 +29,10 @@ type DashboardPageProps = {
   onHome: () => void
   onCatalog: () => void
   onLibrary: () => void
+  onAdmin?: () => void
   onLogout: () => void
   onLogoutAll: () => Promise<void>
+  onDeleteAccount: (payload: DeleteAccountPayload) => Promise<void>
   onOpenBook: (bookId: string) => void
   onAddToCart: (book: DashboardBook) => void
   onToast: (message: string, variant?: ToastVariant) => void
@@ -40,8 +44,10 @@ export function DashboardPage({
   onHome,
   onCatalog,
   onLibrary,
+  onAdmin,
   onLogout,
   onLogoutAll,
+  onDeleteAccount,
   onOpenBook,
   onAddToCart,
   onToast,
@@ -82,7 +88,7 @@ export function DashboardPage({
   }
 
   return (
-    <div className="min-h-screen bg-surface-secondary-bg text-text-primary">
+    <div className="min-h-screen overflow-x-clip bg-surface-secondary-bg text-text-primary">
       <DashboardHeader
         user={user}
         activeTab={activeTab}
@@ -90,20 +96,21 @@ export function DashboardPage({
         onHome={onHome}
         onCatalog={onCatalog}
         onLibrary={onLibrary}
+        onAdmin={onAdmin}
         onLogout={onLogout}
       />
 
       <main
         id="dashboard-main"
-        className="mx-auto flex w-full max-w-[1320px] flex-col gap-3xl px-xl py-3xl md:px-2xl md:py-4xl"
+        className="mx-auto flex w-full max-w-[1320px] flex-col gap-2xl px-lg py-2xl sm:gap-3xl sm:px-xl sm:py-3xl md:px-2xl md:py-4xl"
       >
-        <section className="relative overflow-hidden rounded-corner-xl border border-white/10 bg-[#471423] px-2xl py-2xl text-white shadow-lg md:px-3xl md:py-3xl">
+        <section className="relative overflow-hidden rounded-corner-xl border border-white/10 bg-[#471423] px-xl py-xl text-white shadow-lg sm:px-2xl sm:py-2xl md:px-3xl md:py-3xl">
           <div
             className="absolute inset-y-0 left-0 w-1 bg-brand-primary"
             aria-hidden="true"
           />
-          <div className="relative flex flex-col gap-2xl md:flex-row md:items-end md:justify-between">
-            <div className="flex max-w-[640px] flex-col gap-lg">
+          <div className="relative flex flex-col gap-xl sm:gap-2xl md:flex-row md:items-end md:justify-between">
+            <div className="flex max-w-[640px] flex-col gap-md sm:gap-lg">
               <span className="inline-flex w-fit items-center gap-sm rounded-corner-full border border-white/25 px-lg py-xs text-video-title font-semibold uppercase tracking-[0.18em] text-white/90">
                 <span
                   className="h-1.5 w-1.5 rounded-corner-full bg-brand-primary"
@@ -111,7 +118,7 @@ export function DashboardPage({
                 />
                 Votre espace lecteur
               </span>
-              <h1 className="font-serif text-[40px] font-bold leading-[1.03] tracking-[-0.045em] md:text-[52px]">
+              <h1 className="font-serif text-[30px] font-bold leading-[1.06] tracking-[-0.04em] sm:text-[40px] md:text-[52px]">
                 Bonjour,{" "}
                 <span className="text-brand-secondary">{firstName}.</span>
               </h1>
@@ -166,6 +173,23 @@ export function DashboardPage({
           >
             Mon profil
           </button>
+          <button
+            type="button"
+            onClick={onLibrary}
+            className="whitespace-nowrap rounded-corner-full border border-border-secondary bg-surface-bg px-lg py-sm text-label-sm font-semibold text-text-secondary transition-colors hover:border-brand-primary hover:text-brand-primary"
+          >
+            Ma bibliothèque
+          </button>
+          {isAdminUser(user) && onAdmin && (
+            <button
+              type="button"
+              onClick={onAdmin}
+              className="inline-flex items-center gap-xs whitespace-nowrap rounded-corner-full border border-brand-primary/35 bg-brand-tertiary px-lg py-sm text-label-sm font-semibold text-brand-primary transition-colors hover:bg-brand-primary hover:text-on-brand"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              Espace admin
+            </button>
+          )}
         </div>
 
         {/* Affichage selon l'onglet actif */}
@@ -178,6 +202,7 @@ export function DashboardPage({
               onUserUpdated?.(updated)
             }}
             onLogoutAll={onLogoutAll}
+            onDeleteAccount={onDeleteAccount}
             onToast={onToast}
           />
         ) : loading ? (

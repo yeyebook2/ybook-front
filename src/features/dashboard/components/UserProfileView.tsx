@@ -1,14 +1,16 @@
 import { useState } from "react"
 import { Check, KeyRound, Loader2, User } from "lucide-react"
-import type { AuthUser } from "@/features/auth/types"
-import { changePassword, updateProfile } from "@/features/auth/auth.api"
+import type { AuthUser, DeleteAccountPayload } from "@/features/auth/types"
+import { changePassword, isAdminUser, updateProfile } from "@/features/auth/auth.api"
 import type { ToastVariant } from "@/components/ui/Toast"
+import { DeleteAccountSection } from "./DeleteAccountSection"
 import { LogoutAllDevicesSection } from "./LogoutAllDevicesSection"
 
 type UserProfileViewProps = {
   user: AuthUser
   onUserUpdated: (user: AuthUser) => void
   onLogoutAll: () => Promise<void>
+  onDeleteAccount: (payload: DeleteAccountPayload) => Promise<void>
   onToast: (message: string, variant?: ToastVariant) => void
 }
 
@@ -16,6 +18,7 @@ export function UserProfileView({
   user,
   onUserUpdated,
   onLogoutAll,
+  onDeleteAccount,
   onToast,
 }: UserProfileViewProps) {
   // Parsing existing name into first/last name
@@ -117,7 +120,7 @@ export function UserProfileView({
       </div>
 
       {/* Bloc 1 : Mes informations */}
-      <div className="rounded-corner-xl border border-border-secondary bg-surface-bg p-2xl shadow-sm">
+      <div className="rounded-corner-xl border border-border-secondary bg-surface-bg p-lg shadow-sm sm:p-2xl">
         <div className="mb-xl flex items-center gap-md border-b border-border-secondary pb-lg">
           <span className="inline-flex h-9 w-9 items-center justify-center rounded-corner-full bg-brand-tertiary text-brand-primary">
             <User className="h-5 w-5" aria-hidden="true" />
@@ -220,7 +223,7 @@ export function UserProfileView({
       </div>
 
       {/* Bloc 2 : Mot de passe */}
-      <div className="rounded-corner-xl border border-border-secondary bg-surface-bg p-2xl shadow-sm">
+      <div className="rounded-corner-xl border border-border-secondary bg-surface-bg p-lg shadow-sm sm:p-2xl">
         <div className="mb-xl flex items-center gap-md border-b border-border-secondary pb-lg">
           <span className="inline-flex h-9 w-9 items-center justify-center rounded-corner-full bg-brand-tertiary text-brand-primary">
             <KeyRound className="h-5 w-5" aria-hidden="true" />
@@ -325,6 +328,14 @@ export function UserProfileView({
 
       {/* Bloc 3 : Sessions actives / Déconnexion de tous les appareils */}
       <LogoutAllDevicesSection onLogoutAll={onLogoutAll} onToast={onToast} />
+
+      {/* Bloc 4 : Suppression de compte (masquée pour les comptes administrateurs) */}
+      {!isAdminUser(user) && (
+        <DeleteAccountSection
+          onDeleteAccount={onDeleteAccount}
+          onToast={onToast}
+        />
+      )}
     </section>
   )
 }

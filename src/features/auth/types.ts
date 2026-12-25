@@ -22,6 +22,16 @@ export type ResetPasswordApiResponse = {
   message: string
 }
 
+export type DeleteAccountPayload = {
+  password: string
+  confirmation: string
+}
+
+export type DeleteAccountApiResponse = {
+  success: boolean
+  message: string
+}
+
 export type RegisterFormValues = {
   firstName: string
   lastName: string

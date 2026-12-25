@@ -151,7 +151,16 @@ export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
           onChange={(checked) => updateField("acceptTerms", checked)}
           error={errors.acceptTerms}
         >
-          J’accepte les conditions d’utilisation de YéYéBook.
+          J’accepte les{" "}
+          <a
+            href="/cgv"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-brand-primary underline hover:text-brand-hover"
+          >
+            conditions générales de vente
+          </a>{" "}
+          de YéYéBook.
         </ConsentField>
         <ConsentField
           id="auth-register-privacy"
@@ -159,7 +168,16 @@ export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
           onChange={(checked) => updateField("acceptPrivacy", checked)}
           error={errors.acceptPrivacy}
         >
-          J’ai lu et j’accepte la politique de confidentialité.
+          J’ai lu et j’accepte la{" "}
+          <a
+            href="/confidentialite"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-brand-primary underline hover:text-brand-hover"
+          >
+            politique de confidentialité
+          </a>
+          .
         </ConsentField>
         <ConsentField
           id="auth-register-marketing"

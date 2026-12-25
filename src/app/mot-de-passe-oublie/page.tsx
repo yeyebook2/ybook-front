@@ -8,6 +8,7 @@ export const metadata: Metadata = {
   title: "Mot de passe oublié",
   description:
     "Demandez un lien de réinitialisation pour retrouver l’accès à votre compte YéYéBook.",
+  robots: { index: false, follow: false },
 }
 
 export default function ForgotPasswordRoute() {

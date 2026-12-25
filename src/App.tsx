@@ -42,6 +42,7 @@
 // Revenue share per category, for the breakdown bars.
 /* Sidebar */ /* Main */ /* ------------------------------------------------ DASHBOARD */ /* Sales bar chart */ /* Category breakdown */ /* Recent orders */ /* Top titles */ /* ------------------------------------------------ CATALOG */ /* ------------------------------------------------ ORDERS */
 
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   useState,
@@ -64,6 +65,7 @@ import { useDebounce } from "@/hooks/useDebounce"
 import { createOrderApi, initiatePaymentApi } from "@/features/checkout/checkout.api"
 import {
   AdminBookEditor,
+  AdminOrderStatusModal,
   createAdminBookApi,
   deleteAdminBookApi,
   deleteAdminReviewApi,
@@ -71,6 +73,7 @@ import {
   getAdminOrdersApi,
   getAdminReviewsApi,
   getAdminStatsApi,
+  getOrderItemsAccessSummary,
   toggleBookPublishApi,
   updateAdminBookApi,
   updateOrderStatusApi,
@@ -87,13 +90,19 @@ import { RegisterPage } from "@/features/auth/pages/RegisterPage"
 import { AuthGuard } from "@/features/auth/components/AuthGuard"
 import { RoleGuard } from "@/features/auth/components/RoleGuard"
 import {
+  deleteAccount,
   getCachedUser,
   getCurrentUser,
+  isAdminUser,
   logout,
   logoutAll,
   SESSION_EXPIRED_EVENT,
 } from "@/features/auth/auth.api"
-import type { AuthApiResponse, AuthUser } from "@/features/auth/types"
+import type {
+  AuthApiResponse,
+  AuthUser,
+  DeleteAccountPayload,
+} from "@/features/auth/types"
 import {
   consumePendingToast,
   setPendingToast,
@@ -1312,11 +1321,7 @@ export default function App({
         : "Connexion réussie."
     console.log("[YéYéBook Auth] Déclenchement du toast de succès:", msg)
     showToast(msg, "success")
-    const isAdmin = Boolean(
-      response.user.is_admin ||
-        (response.user.role &&
-          ["admin", "super_admin", "moderator"].includes(response.user.role)),
-    )
+    const isAdmin = isAdminUser(response.user)
     if (isAdmin) {
       setView("admin")
       router.push("/yeye-admin-admin")
@@ -1356,6 +1361,44 @@ export default function App({
         clearClientSessionState()
         showToast(
           "Votre session avait déjà expiré. Veuillez vous reconnecter.",
+          "warning",
+        )
+        setView("login")
+        router.push("/login")
+        return
+      }
+      throw err
+    } finally {
+      isLoggingOutRef.current = false
+    }
+  }
+
+  const handleDeleteAccount = async (
+    payload: DeleteAccountPayload,
+  ): Promise<void> => {
+    if (isLoggingOutRef.current) return
+    isLoggingOutRef.current = true
+    try {
+      const res = await deleteAccount(payload)
+      clearClientSessionState()
+      setCartItems([])
+      saveCart([])
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.removeItem("ybook-library-refresh-needed")
+        } catch {}
+      }
+      showToast(res.message || "Votre compte a été supprimé.", "success")
+      setView("home")
+      router.push("/")
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.status === 401 || err.code === "SESSION_EXPIRED")
+      ) {
+        clearClientSessionState()
+        showToast(
+          "Votre session avait expiré. Veuillez vous reconnecter.",
           "warning",
         )
         setView("login")
@@ -1451,8 +1494,10 @@ export default function App({
               onHome={() => go("home")}
               onCatalog={() => go("catalog")}
               onLibrary={() => go("library")}
+              onAdmin={isAdminUser(sessionUser) ? () => go("admin") : undefined}
               onLogout={() => void handleLogout()}
               onLogoutAll={handleLogoutAll}
+              onDeleteAccount={handleDeleteAccount}
               onOpenBook={openBook}
               onAddToCart={addDashboardBookToCart}
               onToast={(message, variant = "default") => showToast(message, variant)}
@@ -1471,12 +1516,7 @@ export default function App({
   }
 
   if (view === "admin") {
-    const isAdmin = Boolean(
-      sessionUser &&
-        (sessionUser.is_admin ||
-          (sessionUser.role &&
-            ["admin", "super_admin", "moderator"].includes(sessionUser.role))),
-    )
+    const isAdmin = isAdminUser(sessionUser)
 
     if (!sessionChecked) {
       return (
@@ -1619,17 +1659,17 @@ export default function App({
   }
 
   return (
-    <div className="flex flex-col min-h-screen bg-surface-secondary-bg">
+    <div className="flex flex-col min-h-screen overflow-x-clip bg-surface-secondary-bg">
       <a
         href="#main"
-        className="skip-link bg-brand-primary text-on-brand px-lg py-md rounded-corner-md text-label-sm font-semibold"
+        className="skip-link bg-brand-primary text-on-brand rounded-corner-md text-label-sm font-semibold"
       >
         Aller au contenu principal
       </a>
 
       {}
-      <header className="sticky top-0 z-40 bg-surface-bg/95 backdrop-blur-xl border-b border-border-secondary">
-        <div className="max-w-[1320px] mx-auto px-xl md:px-2xl h-[72px] flex items-center justify-between gap-md lg:gap-2xl">
+      <header className="sticky top-0 z-40 bg-surface-bg border-b border-border-secondary">
+        <div className="max-w-[1320px] mx-auto px-lg sm:px-xl md:px-2xl h-[72px] flex items-center justify-between gap-sm sm:gap-md lg:gap-2xl">
           <div className="flex items-center gap-xl">
             <button
               onClick={() => {
@@ -1815,7 +1855,7 @@ export default function App({
                     <span>Ma bibliothèque</span>
                   </button>
 
-                  {(sessionUser?.is_admin || (sessionUser?.role && ["admin", "super_admin", "moderator"].includes(sessionUser.role))) && (
+                  {isAdminUser(sessionUser) && (
                     <button
                       type="button"
                       role="menuitem"
@@ -1925,7 +1965,7 @@ export default function App({
                       setMobileMenuOpen(false)
                       go("dashboard")
                     }}
-                    className="py-md px-lg rounded-corner-md bg-brand-primary text-on-brand text-label-sm font-semibold hover:bg-brand-hover text-center"
+                    className="py-md px-lg rounded-corner-md bg-brand-primary text-on-brand text-label-sm font-semibold hover:bg-brand-hover text-center cursor-pointer"
                   >
                     Mon espace
                   </button>
@@ -1935,11 +1975,24 @@ export default function App({
                       setMobileMenuOpen(false)
                       void handleLogout()
                     }}
-                    className="py-md px-lg rounded-corner-md border border-border-primary text-text-secondary text-label-sm font-medium hover:bg-surface-hover text-center"
+                    className="py-md px-lg rounded-corner-md border border-border-primary text-text-secondary text-label-sm font-medium hover:bg-surface-hover text-center cursor-pointer"
                   >
                     Déconnexion
                   </button>
                 </div>
+                {isAdminUser(sessionUser) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false)
+                      go("admin")
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-xs py-md px-lg rounded-corner-md border border-brand-primary/35 bg-brand-tertiary text-brand-primary text-label-sm font-semibold hover:bg-brand-primary hover:text-on-brand transition-colors cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                    Espace admin
+                  </button>
+                )}
               </div>
             ) : !sessionChecked ? (
               <div className="h-10 w-full rounded-corner-md bg-surface-secondary-bg animate-pulse" />
@@ -1974,23 +2027,23 @@ export default function App({
       <main id="main" className="flex-1 w-full">
         {}
         {view === "home" && (
-          <div className="max-w-[1320px] mx-auto px-xl md:px-2xl py-3xl flex flex-col gap-5xl animate-fade">
+          <div className="max-w-[1320px] mx-auto px-lg sm:px-xl md:px-2xl py-2xl sm:py-3xl flex flex-col gap-4xl sm:gap-5xl animate-fade">
             {}
             <section className="relative rounded-corner-xl overflow-hidden bg-[#471423] text-white border border-white/10">
               <div
                 className="absolute inset-y-0 left-0 w-1 bg-brand-primary"
                 aria-hidden="true"
               />
-              <div className="relative grid lg:grid-cols-[1.05fr_0.95fr] gap-3xl items-center px-3xl md:px-4xl py-4xl">
-                <div className="flex flex-col items-start gap-xl">
-                  <span className="inline-flex items-center gap-sm px-lg py-xs border border-white/25 text-white/90 text-video-title font-semibold rounded-corner-full uppercase tracking-widest">
+              <div className="relative grid lg:grid-cols-[1.05fr_0.95fr] gap-2xl sm:gap-3xl items-center px-xl sm:px-3xl md:px-4xl py-2xl sm:py-4xl">
+                <div className="flex flex-col items-start gap-lg sm:gap-xl min-w-0">
+                  <span className="inline-flex items-center gap-sm px-md sm:px-lg py-xs border border-white/25 text-white/90 text-video-title font-semibold rounded-corner-full uppercase tracking-widest">
                     <span
-                      className="w-1.5 h-1.5 rounded-corner-full bg-brand-primary"
+                      className="w-1.5 h-1.5 rounded-corner-full bg-brand-primary shrink-0"
                       aria-hidden="true"
                     />{" "}
                     Le nouveau souffle littéraire
                   </span>
-                  <h1 className="font-serif text-[44px] md:text-[60px] leading-[1.02] tracking-tight">
+                  <h1 className="font-serif text-[32px] sm:text-[44px] md:text-[60px] leading-[1.05] tracking-tight">
                     Les racines de l'Afrique
                     <br />
                     <span className="text-brand-secondary">
@@ -2002,7 +2055,7 @@ export default function App({
                     auteurs africains francophones. Achat sécurisé par Mobile
                     Money, lecture en ligne partout, tout le temps.
                   </p>
-                  <div className="flex flex-wrap items-center gap-md mt-md">
+                  <div className="flex flex-wrap items-center gap-md mt-sm sm:mt-md">
                     <button
                       onClick={() => openCatalog("Tous")}
                       className="inline-flex items-center gap-sm px-xl py-md rounded-corner-md bg-white text-brand-dark font-semibold hover:bg-brand-tertiary transition-colors cursor-pointer"
@@ -2025,7 +2078,7 @@ export default function App({
                       à la une
                     </button>
                   </div>
-                  <div className="flex items-center gap-2xl mt-lg pt-lg border-t border-white/15 w-full">
+                  <div className="flex items-center gap-2xl mt-md sm:mt-lg pt-lg border-t border-white/15 w-full">
                     <div className="flex flex-col">
                       <span className="text-heading font-semibold text-white">
                         {catalogTotal !== null
@@ -2041,14 +2094,14 @@ export default function App({
                   </div>
                 </div>
 
-                <div className="flex justify-center lg:justify-end gap-lg -rotate-6 hover:rotate-0 transition-transform duration-500">
+                <div className="flex justify-center lg:justify-end gap-sm sm:gap-lg lg:-rotate-6 lg:hover:rotate-0 transition-transform duration-500 py-sm">
                   {heroCovers.map((book, i) => (
                     <button
                       key={book.id}
                       onClick={() => openBook(book.id)}
                       aria-label={`Découvrir « ${book.title} »`}
-                      className={`relative w-28 md:w-40 aspect-[2/3] rounded-corner-md overflow-hidden shadow-2xl border-4 border-white/20 bg-gradient-to-br from-[#471423] to-[#1e080f] cursor-pointer group transition-all duration-300 hover:scale-105 ${
-                        i === 1 ? "mt-2xl" : ""
+                      className={`relative w-24 sm:w-28 md:w-40 shrink-0 aspect-[2/3] rounded-corner-md overflow-hidden shadow-2xl border-4 border-white/20 bg-gradient-to-br from-[#471423] to-[#1e080f] cursor-pointer group transition-all duration-300 hover:scale-105 ${
+                        i === 1 ? "mt-lg sm:mt-2xl" : ""
                       }`}
                     >
                       <img
@@ -2087,7 +2140,7 @@ export default function App({
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2xl">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-md sm:gap-2xl">
                 {newReleases.map((book) => (
                   <BookCard
                     key={book.id}
@@ -2367,7 +2420,7 @@ export default function App({
 
         {}
         {view === "library" && (
-          <div className="max-w-[1320px] mx-auto px-xl md:px-2xl py-3xl flex flex-col gap-2xl animate-fade">
+          <div className="max-w-[1320px] mx-auto px-lg sm:px-xl md:px-2xl py-2xl sm:py-3xl flex flex-col gap-2xl animate-fade">
             <div className="flex items-end justify-between gap-lg flex-wrap">
               <div className="flex flex-col gap-sm">
                 <h1 className="text-title font-semibold text-text-primary">
@@ -2487,7 +2540,7 @@ export default function App({
               </div>
             ) : libGrid ? (
               /* Vue Grille (Cartes verticales) */
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2xl">
+              <div className="grid grid-cols-1 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-lg sm:gap-2xl">
                 {libraryBooks.map((book) => {
                   const readingStatus = (book as any).reading_status
                   const progressPct =
@@ -2506,13 +2559,13 @@ export default function App({
                       ? Math.min(100, Math.max(0, Math.round(progressPct)))
                       : 0
                   return (
-                    <div key={book.id} className="flex flex-col gap-lg">
+                    <div key={book.id} className="flex flex-col gap-md sm:gap-lg min-w-0">
                       <button
                         onClick={() =>
                           startReading(book.id, book.slug, { restart: completed })
                         }
                         aria-label={`${completed ? "Relire" : "Lire"} « ${book.title} »`}
-                        className="relative aspect-[2/3] rounded-corner-lg overflow-hidden border border-border-secondary shadow-sm bg-brand-tertiary group cursor-pointer"
+                        className="relative w-full aspect-[2/3] rounded-corner-lg overflow-hidden border border-border-secondary shadow-sm bg-brand-tertiary group cursor-pointer"
                       >
                         <img
                           src={book.cover}
@@ -2875,26 +2928,25 @@ export default function App({
             </ul>
           </div>
           <div>
-            <h3 className="text-white font-semibold mb-md">Aide & Légal</h3>
+            <h3 className="text-white font-semibold mb-md">Aide &amp; Légal</h3>
             <ul className="flex flex-col gap-sm text-label-sm">
               {[
-                { label: "Comment ça marche", type: "how-it-works" as const },
-                { label: "FAQ", type: "faq" as const },
-                { label: "Contact", type: "contact" as const },
-                { label: "Conditions générales", type: "terms" as const },
-                { label: "Confidentialité", type: "privacy" as const },
+                { label: "Comment ça marche & FAQ", href: "/faq" },
+                { label: "Contact", href: "/contact" },
+                { label: "Conditions générales de vente (CGV)", href: "/cgv" },
+                { label: "Politique de confidentialité", href: "/confidentialite" },
+                { label: "Mentions légales", href: "/mentions-legales" },
               ].map((item) => (
-                <li key={item.label}>
-                  <button
-                    type="button"
-                    onClick={() => setLegalModal(item.type)}
-                    className="hover:text-white transition-colors cursor-pointer"
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    className="hover:text-white transition-colors"
                   >
                     {item.label}
-                  </button>
+                  </Link>
                 </li>
               ))}
-              {(sessionUser?.is_admin || (sessionUser?.role && ["admin", "super_admin", "moderator"].includes(sessionUser.role))) && (
+              {isAdminUser(sessionUser) && (
                 <li>
                   <button
                     onClick={() => go("admin")}
@@ -3695,6 +3747,7 @@ function AdminView({
   const [orderPage, setOrderPage] = useState(1)
   const [ordersLoading, setOrdersLoading] = useState(false)
   const [ordersTotal, setOrdersTotal] = useState(0)
+  const [statusModalOrder, setStatusModalOrder] = useState<Order | null>(null)
 
   // Tri et filtrage par auteur pour les graphiques du tableau de bord
   const [selectedAuthor, setSelectedAuthor] = useState<string>("all")
@@ -3856,22 +3909,10 @@ function AdminView({
     }
   }, [tab, reviewsPage, fetchReviews])
 
-  const handleStatusChange = async (
+  const handleConfirmedStatusChange = async (
     id: string,
     newStatus: OrderStatus,
-    currentStatus: OrderStatus,
   ) => {
-    if (newStatus === currentStatus) return
-    let confirmMsg = ""
-    if (newStatus === "refunded" || newStatus === "cancelled") {
-      confirmMsg = "Le client perdra l'accès à ses livres. Confirmer ?"
-    } else if (newStatus === "paid") {
-      confirmMsg = "Les livres seront ajoutés à la bibliothèque du client. Confirmer ?"
-    }
-    if (confirmMsg && !window.confirm(confirmMsg)) {
-      return
-    }
-
     // Mettre à jour immédiatement l'état local
     setApiOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status: newStatus } : o)))
     try {
@@ -4931,7 +4972,7 @@ function AdminView({
                   </p>
                 </div>
               ) : (
-                <div className="rounded-corner-lg bg-surface-bg border border-border-secondary overflow-hidden">
+                <div className="rounded-corner-lg bg-surface-bg border border-border-secondary overflow-x-auto">
                   <table className="w-full border-collapse">
                     <caption className="sr-only">
                       Liste des titres du catalogue
@@ -5235,12 +5276,12 @@ function AdminView({
                 </div>
               ) : (
                 <div className="flex flex-col gap-md">
-                  <div className="rounded-corner-lg bg-surface-bg border border-border-secondary overflow-hidden">
+                  <div className="rounded-corner-lg bg-surface-bg border border-border-secondary overflow-x-auto">
                     <table className="w-full border-collapse">
                       <caption className="sr-only">Liste des commandes</caption>
                       <thead>
                         <tr className="text-left text-video-title uppercase tracking-wide text-text-tertiary border-b border-border-secondary">
-                          <th scope="col" className="font-semibold px-xl py-md">
+                          <th scope="col" className="font-semibold px-lg sm:px-xl py-md">
                             Commande
                           </th>
                           <th
@@ -5260,7 +5301,7 @@ function AdminView({
                           </th>
                           <th
                             scope="col"
-                            className="font-semibold px-xl py-md text-right"
+                            className="font-semibold px-lg sm:px-xl py-md text-right"
                           >
                             Statut
                           </th>
@@ -5272,12 +5313,13 @@ function AdminView({
                             (n, it) => n + it.quantity,
                             0,
                           )
+                          const accessSummary = getOrderItemsAccessSummary(o.status)
                           return (
                             <tr
                               key={o.id}
                               className="border-b border-border-secondary last:border-b-0 hover:bg-surface-secondary-bg transition-colors"
                             >
-                              <td className="px-xl py-md">
+                              <td className="px-lg sm:px-xl py-md">
                                 <p className="text-label-sm font-semibold text-text-primary">
                                   {o.customer}
                                 </p>
@@ -5285,7 +5327,7 @@ function AdminView({
                                   <span className="font-mono font-semibold text-text-primary">{o.id.slice(0, 8).toUpperCase()}</span> {o.date ? `· ${o.date}` : ""}
                                 </p>
                                 {o.email && (
-                                  <p className="text-video-title text-text-tertiary truncate max-w-[260px]">
+                                  <p className="text-video-title text-text-tertiary truncate max-w-[220px] sm:max-w-[260px]">
                                     {o.email}
                                   </p>
                                 )}
@@ -5311,31 +5353,28 @@ function AdminView({
                                       {o.items.map((it) => it.title || "Titre").join(", ")}
                                     </span>
                                   )}
+                                  <span
+                                    className={`text-[11px] font-medium ${accessSummary.toneClass}`}
+                                  >
+                                    {accessSummary.label}
+                                  </span>
                                 </div>
                               </td>
                               <td className="px-lg py-md text-label-sm font-semibold text-text-primary whitespace-nowrap">
                                 {formatPrice(o.total)}
                               </td>
-                              <td className="px-xl py-md">
-                                <div className="flex items-center justify-end gap-md">
+                              <td className="px-lg sm:px-xl py-md">
+                                <div className="flex flex-wrap items-center justify-end gap-sm">
                                   <StatusPill status={o.status} />
-                                  <select
-                                    value={o.status}
-                                    onChange={(e) =>
-                                      void handleStatusChange(
-                                        o.id,
-                                        e.target.value as OrderStatus,
-                                        o.status,
-                                      )
-                                    }
-                                    aria-label={`Changer le statut de la commande ${o.id}`}
-                                    className="text-video-title font-medium text-text-secondary bg-surface-secondary-bg border border-border-secondary rounded-corner-md px-sm py-xs cursor-pointer hover:border-brand-primary transition-colors"
+                                  <button
+                                    type="button"
+                                    onClick={() => setStatusModalOrder(o)}
+                                    aria-label={`Modifier le statut de la commande ${o.id.slice(0, 8).toUpperCase()}`}
+                                    className="inline-flex items-center gap-xs rounded-corner-md border border-border-secondary bg-surface-secondary-bg px-sm py-xs text-video-title font-medium text-text-secondary transition-colors hover:border-brand-primary hover:text-text-primary cursor-pointer"
                                   >
-                                    <option value="paid">Payée</option>
-                                    <option value="pending">En attente</option>
-                                    <option value="cancelled">Expirée / Annulée</option>
-                                    <option value="refunded">Remboursée</option>
-                                  </select>
+                                    <Pencil className="w-3 h-3" aria-hidden="true" />
+                                    <span>Modifier</span>
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -5485,6 +5524,11 @@ function AdminView({
         </main>
       </>
     )}
+    <AdminOrderStatusModal
+      order={statusModalOrder}
+      onClose={() => setStatusModalOrder(null)}
+      onConfirm={handleConfirmedStatusChange}
+    />
   </div>
 </div>
   )

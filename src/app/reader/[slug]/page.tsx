@@ -1,7 +1,12 @@
+import type { Metadata } from "next"
 import { shouldRestartFromSearchParam } from "@/features/reader/reading-progress.utils"
 import { RouteEntry } from "../../route-entry"
 
-export const metadata = { title: "Lecteur" }
+export const metadata: Metadata = {
+  title: "Lecteur",
+  description: "Lecteur numérique sécurisé en ligne YéYéBook.",
+  robots: { index: false, follow: false },
+}
 
 export default async function ReaderRoute({
   params,

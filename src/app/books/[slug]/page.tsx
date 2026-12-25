@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { buildBookMetadata, fetchBookForMetadata } from "@/lib/seo"
 import { RouteEntry } from "../../route-entry"
 
 export async function generateMetadata({
@@ -7,11 +8,8 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>
 }): Promise<Metadata> {
   const { slug } = await params
-  return {
-    title: "Fiche livre",
-    description: "Découvrez un e-book africain francophone sur YéYéBook.",
-    alternates: { canonical: `/books/${slug}` },
-  }
+  const book = await fetchBookForMetadata(slug)
+  return buildBookMetadata(slug, book)
 }
 
 export default async function BookDetailRoute({

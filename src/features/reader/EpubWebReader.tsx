@@ -209,17 +209,26 @@ export function EpubWebReader({
           background: ${cfg.bg} !important;
           color: ${cfg.text} !important;
           font-family: Georgia, Cambria, 'Times New Roman', Times, serif !important;
+          line-height: 1.72 !important;
+          overflow-wrap: break-word;
+          word-wrap: break-word;
+          -webkit-text-size-adjust: 100%;
+          touch-action: pan-y;
         }
         p, div:not([data-yeyebook-chapter-watermark]), span, h1, h2, h3, h4, h5, h6, li, blockquote, dd, dt, article, section {
           color: ${cfg.text} !important;
           background-color: transparent !important;
         }
+        img, svg, figure, table {
+          max-width: 100% !important;
+          height: auto !important;
+        }
         a {
           color: ${cfg.link} !important;
         }
         [data-yeyebook-chapter-watermark] {
-          color: ${activeTheme === "dark" ? "rgba(220, 210, 220, 0.45)" : "rgba(100, 90, 90, 0.55)"} !important;
-          border-top-color: ${activeTheme === "dark" ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.12)"} !important;
+          color: ${activeTheme === "dark" ? "rgba(220, 210, 220, 0.55)" : "rgba(95, 82, 82, 0.65)"} !important;
+          border-top-color: ${activeTheme === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.14)"} !important;
         }
       `
 
@@ -696,6 +705,58 @@ export function EpubWebReader({
           // Bloquer le clic droit
           doc.addEventListener("contextmenu", (e: MouseEvent) => e.preventDefault())
 
+          // Navigation tactile au glisser (swipe horizontal) sur téléphone et tablette
+          let touchStartX = 0
+          let touchStartY = 0
+          let touchStartTime = 0
+          doc.addEventListener(
+            "touchstart",
+            (event: TouchEvent) => {
+              if (event.touches.length !== 1) return
+              const touch = event.touches[0]
+              touchStartX = touch.clientX
+              touchStartY = touch.clientY
+              touchStartTime = Date.now()
+            },
+            { passive: true },
+          )
+          doc.addEventListener(
+            "touchend",
+            (event: TouchEvent) => {
+              if (!touchStartTime || event.changedTouches.length !== 1) return
+              const touch = event.changedTouches[0]
+              const dx = touch.clientX - touchStartX
+              const dy = touch.clientY - touchStartY
+              const elapsed = Date.now() - touchStartTime
+              touchStartTime = 0
+
+              if (
+                elapsed < 750 &&
+                Math.abs(dx) >= 40 &&
+                Math.abs(dx) > Math.abs(dy) * 1.25
+              ) {
+                hasUserNavigatedRef.current = true
+                if (dx < 0) {
+                  void renditionInstance.next()
+                } else {
+                  void renditionInstance.prev()
+                }
+              }
+            },
+            { passive: true },
+          )
+
+          // Navigation clavier même lorsque le focus est dans l'iframe EPUB
+          doc.addEventListener("keydown", (event: KeyboardEvent) => {
+            if (event.key === "ArrowLeft") {
+              hasUserNavigatedRef.current = true
+              void renditionInstance.prev()
+            } else if (event.key === "ArrowRight") {
+              hasUserNavigatedRef.current = true
+              void renditionInstance.next()
+            }
+          })
+
           // Bloquer la sélection de texte et l'impression dans le document
           if (doc.body) {
             doc.body.style.userSelect = "none"
@@ -970,11 +1031,66 @@ export function EpubWebReader({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "ArrowLeft") handlePrev()
       if (e.key === "ArrowRight") handleNext()
-      if (e.key === "Escape") setSettingsOpen(false)
+      if (e.key === "Escape") {
+        setSettingsOpen(false)
+        setChapterListOpen(false)
+      }
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
   }, [handlePrev, handleNext])
+
+  // Recalcul de pagination lors du redimensionnement ou de la rotation mobile/tablette
+  useEffect(() => {
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null
+    const handleResize = () => {
+      if (resizeTimer) clearTimeout(resizeTimer)
+      resizeTimer = setTimeout(() => {
+        try {
+          if (renditionRef.current && viewerRef.current) {
+            const { clientWidth, clientHeight } = viewerRef.current
+            if (clientWidth > 0 && clientHeight > 0) {
+              renditionRef.current.resize(clientWidth, clientHeight)
+            }
+          }
+        } catch {}
+      }, 150)
+    }
+    window.addEventListener("resize", handleResize)
+    return () => {
+      if (resizeTimer) clearTimeout(resizeTimer)
+      window.removeEventListener("resize", handleResize)
+    }
+  }, [])
+
+  // Gestion du glisser tactile sur le conteneur externe (en complément de l'iframe)
+  const containerTouchRef = useRef<{ x: number; y: number; time: number } | null>(null)
+  const handleContainerTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (event.touches.length !== 1) return
+    const touch = event.touches[0]
+    containerTouchRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: Date.now(),
+    }
+  }
+  const handleContainerTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
+    const start = containerTouchRef.current
+    containerTouchRef.current = null
+    if (!start || event.changedTouches.length !== 1) return
+    const touch = event.changedTouches[0]
+    const dx = touch.clientX - start.x
+    const dy = touch.clientY - start.y
+    const elapsed = Date.now() - start.time
+    if (
+      elapsed < 750 &&
+      Math.abs(dx) >= 40 &&
+      Math.abs(dx) > Math.abs(dy) * 1.25
+    ) {
+      if (dx < 0) handleNext()
+      else handlePrev()
+    }
+  }
 
   // Sauter à un chapitre de la TOC
   const handleGoToChapter = (href: string) => {
@@ -1043,7 +1159,10 @@ export function EpubWebReader({
         dangerouslySetInnerHTML={{
           __html: `
             @media print { body, html { display: none !important; } }
-            #viewer { width: 100% !important; height: 80vh !important; position: relative; background-color: ${themeColors.bg} !important; }
+            #viewer { width: 100% !important; height: calc(100dvh - 156px) !important; min-height: 420px; position: relative; background-color: ${themeColors.bg} !important; }
+            @media (min-width: 640px) {
+              #viewer { height: 78vh !important; }
+            }
             #viewer iframe { width: 100% !important; height: 100% !important; border: none !important; background-color: ${themeColors.bg} !important; }
           `,
         }}
@@ -1051,13 +1170,13 @@ export function EpubWebReader({
 
       {/* Barre supérieure du lecteur */}
       <header className="sticky top-0 z-40 bg-[#1a0f0c] text-white select-none">
-        <div className="max-w-[1280px] mx-auto px-lg md:px-2xl h-[60px] flex items-center gap-lg">
+        <div className="max-w-[1280px] mx-auto px-md sm:px-lg md:px-2xl h-[60px] flex items-center gap-sm sm:gap-lg">
           <button
             onClick={onClose}
-            className="inline-flex items-center gap-sm text-label-sm font-medium text-white/85 hover:text-white transition-colors cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-xs sm:gap-sm text-label-sm font-medium text-white/85 hover:text-white transition-colors cursor-pointer"
           >
-            <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-            Bibliothèque
+            <ChevronLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="hidden min-[380px]:inline">Bibliothèque</span>
           </button>
 
           <div className="min-w-0 flex-1 text-center">
@@ -1148,8 +1267,12 @@ export function EpubWebReader({
       </header>
 
       {/* Contenu principal de lecture */}
-      <main className="flex-1 w-full max-w-[1020px] mx-auto flex flex-col relative px-md md:px-xl py-lg">
-        <div className="flex-1 w-full min-h-[70vh] flex flex-col relative">
+      <main className="flex-1 w-full max-w-[1020px] mx-auto flex flex-col relative px-sm sm:px-md md:px-xl py-sm sm:py-lg">
+        <div
+          className="flex-1 w-full flex flex-col relative"
+          onTouchStart={handleContainerTouchStart}
+          onTouchEnd={handleContainerTouchEnd}
+        >
           {/* Overlay de chargement */}
           {loading && (
             <div
@@ -1171,7 +1294,7 @@ export function EpubWebReader({
             id="viewer"
             ref={viewerRef}
             className="w-full relative overflow-hidden transition-colors duration-200"
-            style={{ width: "100%", height: "80vh", backgroundColor: themeColors.bg }}
+            style={{ width: "100%", backgroundColor: themeColors.bg }}
           />
 
           {!loading && (
@@ -1205,8 +1328,8 @@ export function EpubWebReader({
         }}
       >
         <div className="max-w-[1280px] mx-auto flex flex-col gap-xs">
-          <div className="flex items-center justify-between gap-md text-video-title">
-            <span className="font-semibold" style={{ color: themeColors.text }}>
+          <div className="flex items-center justify-between gap-sm sm:gap-md text-video-title">
+            <span className="font-semibold tabular-nums shrink-0" style={{ color: themeColors.text }}>
               {progressPercent}%
             </span>
             <div
@@ -1221,28 +1344,33 @@ export function EpubWebReader({
                 style={{ width: `${progressPercent}%` }}
               />
             </div>
-            <div className="flex items-center gap-sm">
+            <div className="flex items-center gap-xs sm:gap-sm shrink-0">
               <Button
                 variant="neutral"
                 size="small"
                 onClick={handlePrev}
+                aria-label="Page précédente"
                 iconStart={<ChevronLeft className="w-3.5 h-3.5" />}
               >
-                Précédent
+                <span className="hidden sm:inline">Précédent</span>
               </Button>
               <Button
                 variant="neutral"
                 size="small"
                 onClick={handleNext}
+                aria-label="Page suivante"
                 iconEnd={<ChevronRight className="w-3.5 h-3.5" />}
               >
-                Suivant
+                <span className="hidden sm:inline">Suivant</span>
               </Button>
             </div>
           </div>
 
           {/* Filigrane d'authenticité acheteur */}
-          <div className="text-center text-[11px] text-text-tertiary select-none opacity-60">
+          <div
+            className="text-center text-[11px] select-none truncate"
+            style={{ color: themeColors.sub }}
+          >
             Exemplaire numérique sous licence YéYéBook — {currentUser?.email || "Utilisateur enregistré"}
           </div>
         </div>

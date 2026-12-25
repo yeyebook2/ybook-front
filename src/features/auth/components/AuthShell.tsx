@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import Link from "next/link"
 
 import { ArrowLeft, BookOpen, ShieldCheck, Sparkles } from "lucide-react"
 
@@ -32,7 +33,7 @@ export function AuthShell({
   onBack,
 }: AuthShellProps) {
   return (
-    <main className="min-h-screen bg-surface-secondary-bg px-xl py-2xl text-text-primary md:px-2xl md:py-4xl">
+    <main className="min-h-screen overflow-x-clip bg-surface-secondary-bg px-md py-xl text-text-primary sm:px-xl sm:py-2xl md:px-2xl md:py-4xl">
       <div className="mx-auto grid min-h-[calc(100vh-48px)] w-full max-w-[1180px] overflow-hidden rounded-corner-xl border border-border-secondary bg-surface-bg shadow-lg lg:grid-cols-[0.9fr_1.1fr]">
         <aside className="relative hidden overflow-hidden bg-[#471423] p-3xl text-white lg:flex lg:flex-col lg:justify-between">
           <div
@@ -131,8 +132,21 @@ export function AuthShell({
               </button>
             </p>
             <p className="mx-auto mt-xl max-w-[42ch] text-center text-video-title leading-relaxed text-text-tertiary">
-              En continuant, vous acceptez les conditions d’utilisation et la
-              politique de confidentialité de YéYéBook.
+              En continuant, vous acceptez les{" "}
+              <Link
+                href="/cgv"
+                className="underline hover:text-brand-primary"
+              >
+                conditions générales de vente
+              </Link>{" "}
+              et la{" "}
+              <Link
+                href="/confidentialite"
+                className="underline hover:text-brand-primary"
+              >
+                politique de confidentialité
+              </Link>{" "}
+              de YéYéBook.
             </p>
           </div>
         </section>

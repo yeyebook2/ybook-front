@@ -22,7 +22,7 @@ export function BookCoverGallery({ book }: BookCoverGalleryProps) {
 
   return (
     <>
-      <div className="flex flex-col gap-lg">
+      <div className="mx-auto flex w-full max-w-[340px] flex-col gap-lg lg:mx-0 lg:max-w-none">
         <button
           type="button"
           onClick={() => setZoomOpen(true)}

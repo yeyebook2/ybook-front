@@ -8,6 +8,8 @@ import { getPublicApiBaseUrl } from "@/lib/runtime-env"
 import type {
   AuthApiResponse,
   AuthUser,
+  DeleteAccountApiResponse,
+  DeleteAccountPayload,
   LoginFormValues,
   RegisterFormValues,
   ResetPasswordApiResponse,
@@ -89,6 +91,20 @@ function adaptAuthResponse(
 export const AUTH_USER_STORAGE_KEY = "yeyebook-auth-user"
 export const USER_PHONE_STORAGE_KEY = "ybook-user-phone"
 export const SESSION_EXPIRED_EVENT = "yeyebook:session-expired"
+export const DELETE_ACCOUNT_CONFIRMATION_WORD = "SUPPRIMER"
+export const DELETE_ACCOUNT_SUCCESS_MESSAGE = "Votre compte a été supprimé."
+export const DELETE_ACCOUNT_INVALID_PASSWORD_MESSAGE = "Mot de passe incorrect."
+export const DELETE_ACCOUNT_CONFIRMATION_REQUIRED_MESSAGE =
+  "Tapez SUPPRIMER pour confirmer."
+export const DELETE_ACCOUNT_ADMIN_FORBIDDEN_MESSAGE =
+  "Les comptes administrateurs ne peuvent pas être supprimés depuis le profil."
+
+const ADMIN_ROLES = new Set(["admin", "super_admin", "moderator"])
+
+export function isAdminUser(user?: AuthUser | null): boolean {
+  if (!user) return false
+  return Boolean(user.is_admin || (user.role && ADMIN_ROLES.has(user.role)))
+}
 
 let inFlightCurrentUserPromise: Promise<AuthUser | null> | null = null
 
@@ -443,6 +459,87 @@ export async function changePassword(
       }
       if (status === 429 || code === "TOO_MANY_REQUESTS") {
         throw new Error("Trop d'essais, réessayez dans quelques minutes.")
+      }
+    }
+    throw err
+  }
+}
+
+const DELETE_ACCOUNT_FALLBACK_ERROR =
+  "Impossible de supprimer votre compte pour le moment. Veuillez réessayer."
+
+/**
+ * Supprime définitivement le compte du lecteur connecté via DELETE /api/v1/auth/me.
+ * Nécessite le mot de passe actuel et le mot exact « SUPPRIMER ».
+ * Sur 200 OK, purge le cache local d'authentification.
+ */
+export async function deleteAccount(
+  data: DeleteAccountPayload,
+): Promise<DeleteAccountApiResponse> {
+  try {
+    await apiClient<{ success?: boolean; message?: string } | null>("/auth/me", {
+      method: "DELETE",
+      body: JSON.stringify({
+        password: data.password,
+        confirmation: data.confirmation,
+      }),
+      fallbackErrorMessage: DELETE_ACCOUNT_FALLBACK_ERROR,
+    })
+    clearLocalAuthCache()
+    return {
+      success: true,
+      message: DELETE_ACCOUNT_SUCCESS_MESSAGE,
+    }
+  } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      if (
+        err.code === "INVALID_PASSWORD" ||
+        (err.status === 400 && err.message.trim() === "INVALID_PASSWORD")
+      ) {
+        throw new ApiError(DELETE_ACCOUNT_INVALID_PASSWORD_MESSAGE, {
+          code: "INVALID_PASSWORD",
+          status: 400,
+          details: err.details,
+        })
+      }
+
+      if (
+        err.code === "CONFIRMATION_REQUIRED" ||
+        (err.status === 400 && err.message.trim() === "CONFIRMATION_REQUIRED")
+      ) {
+        throw new ApiError(DELETE_ACCOUNT_CONFIRMATION_REQUIRED_MESSAGE, {
+          code: "CONFIRMATION_REQUIRED",
+          status: 400,
+          details: err.details,
+        })
+      }
+
+      if (
+        err.code === "ADMIN_CANNOT_DELETE" ||
+        (err.status === 403 && err.message.trim() === "ADMIN_CANNOT_DELETE")
+      ) {
+        throw new ApiError(DELETE_ACCOUNT_ADMIN_FORBIDDEN_MESSAGE, {
+          code: "ADMIN_CANNOT_DELETE",
+          status: 403,
+          details: err.details,
+        })
+      }
+
+      if (
+        err.status === 429 ||
+        err.code === "AUTH_RATE_LIMITED" ||
+        err.code === "TOO_MANY_REQUESTS"
+      ) {
+        throw new ApiError(RATE_LIMIT_ERROR_MESSAGE, {
+          code: err.code || "AUTH_RATE_LIMITED",
+          status: 429,
+          retryAfter: err.retryAfter,
+          details: err.details,
+        })
+      }
+
+      if (err.status === 401 || err.code === "SESSION_EXPIRED") {
+        clearLocalAuthCache()
       }
     }
     throw err

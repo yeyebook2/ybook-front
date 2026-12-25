@@ -144,7 +144,7 @@ export function CatalogPage({
             />
           </div>
 
-          <main id="main" className="flex min-w-0 flex-1 flex-col gap-lg">
+          <div className="flex min-w-0 flex-1 flex-col gap-lg">
             <CatalogToolbar
               filters={filters}
               total={data.total}
@@ -191,7 +191,7 @@ export function CatalogPage({
                 />
               </>
             )}
-          </main>
+          </div>
         </div>
       </div>
 

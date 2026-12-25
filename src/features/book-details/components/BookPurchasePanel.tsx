@@ -31,7 +31,7 @@ export function BookPurchasePanel({
         <span className="text-display font-bold text-text-primary">
           {formatPrice(book.price)}
         </span>
-        <span className="text-label-sm text-text-tertiary">TTC</span>
+        <span className="text-label-sm text-text-tertiary">Frais inclus</span>
       </div>
 
       <div className="flex flex-wrap gap-md">

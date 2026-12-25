@@ -74,7 +74,7 @@ export function LogoutAllDevicesSection({
   return (
     <>
       <div
-        className="rounded-corner-xl border border-border-secondary bg-surface-bg p-2xl shadow-sm"
+        className="rounded-corner-xl border border-border-secondary bg-surface-bg p-lg shadow-sm sm:p-2xl"
         aria-labelledby="sessions-actives-title"
       >
         <div className="mb-xl flex items-center gap-md border-b border-border-secondary pb-lg">
