@@ -16,7 +16,6 @@ export function setPendingToast(toast: PendingToast): void {
       variant: toast.variant || "default",
     }
     sessionStorage.setItem(PENDING_TOAST_KEY, JSON.stringify(payload))
-    console.log("[YéYéBook Toast] Toast sauvegardé dans sessionStorage (en attente):", payload)
   } catch {}
 }
 
@@ -28,7 +27,6 @@ export function consumePendingToast(): PendingToast | null {
     sessionStorage.removeItem(PENDING_TOAST_KEY)
     const parsed = JSON.parse(raw) as PendingToast
     if (parsed && typeof parsed.message === "string" && parsed.message.trim().length > 0) {
-      console.log("[YéYéBook Toast] Toast récupéré et retiré de sessionStorage:", parsed)
       return {
         message: parsed.message.trim(),
         variant: parsed.variant || "default",

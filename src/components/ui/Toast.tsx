@@ -1,4 +1,3 @@
-import { useEffect } from "react"
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "lucide-react"
 
 export type ToastVariant = "default" | "success" | "error" | "warning"
@@ -10,27 +9,7 @@ export type ToastProps = {
 }
 
 export function Toast({ message, variant = "default", onDismiss }: ToastProps) {
-  useEffect(() => {
-    if (message && typeof message === "string" && message.trim()) {
-      console.log("[YéYéBook Toast] Composant Toast AFFICHÉ dans le DOM:", {
-        message: message.trim(),
-        variant,
-        timestamp: new Date().toLocaleTimeString(),
-      })
-    }
-    return () => {
-      console.log("[YéYéBook Toast] Composant Toast MASQUÉ/DÉMONTÉ du DOM:", {
-        message,
-        variant,
-      })
-    }
-  }, [message, variant])
-
   if (!message || typeof message !== "string" || !message.trim()) {
-    console.warn(
-      "[YéYéBook Toast] Toast NON affiché car message vide ou invalide:",
-      message,
-    )
     return null
   }
   const cleanMessage = message.trim()
@@ -71,7 +50,6 @@ export function Toast({ message, variant = "default", onDismiss }: ToastProps) {
         <button
           type="button"
           onClick={() => {
-            console.log("[YéYéBook Toast] Bouton fermer cliqué par l'utilisateur.")
             onDismiss()
           }}
           aria-label="Fermer la notification"

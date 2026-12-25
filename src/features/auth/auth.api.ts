@@ -154,7 +154,6 @@ if (typeof window !== "undefined") {
 }
 
 export async function login(values: LoginFormValues): Promise<AuthApiResponse> {
-  console.log("[YéYéBook Auth API] login() appelé avec email:", values.email.trim())
   const payload = await request<BackendAuthPayload>("/auth/login", {
     method: "POST",
     body: JSON.stringify({
@@ -162,10 +161,8 @@ export async function login(values: LoginFormValues): Promise<AuthApiResponse> {
       password: values.password,
     }),
   })
-  console.log("[YéYéBook Auth API] login() payload reçu du backend:", payload)
 
   const res = adaptAuthResponse(payload, "Connexion réussie.")
-  console.log("[YéYéBook Auth API] login() réponse adaptée:", res)
   if (res.user) {
     saveCachedUser(res.user)
   }
@@ -175,7 +172,6 @@ export async function login(values: LoginFormValues): Promise<AuthApiResponse> {
 export async function register(
   values: RegisterFormValues,
 ): Promise<AuthApiResponse> {
-  console.log("[YéYéBook Auth API] register() appelé avec email:", values.email.trim())
   const payload = await request<BackendAuthPayload>("/auth/register", {
     method: "POST",
     body: JSON.stringify({
@@ -191,7 +187,6 @@ export async function register(
       },
     }),
   })
-  console.log("[YéYéBook Auth API] register() payload reçu du backend:", payload)
 
   if (typeof window !== "undefined" && values.phone?.trim()) {
     try {
@@ -200,7 +195,6 @@ export async function register(
   }
 
   const res = adaptAuthResponse(payload, "Compte créé avec succès.")
-  console.log("[YéYéBook Auth API] register() réponse adaptée:", res)
   if (res.user) {
     saveCachedUser(res.user)
   }

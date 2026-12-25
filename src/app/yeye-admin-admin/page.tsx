@@ -2,8 +2,8 @@ import type { Metadata } from "next"
 import { RouteEntry } from "../route-entry"
 
 export const metadata: Metadata = {
-  title: "Administration",
-  description: "Espace d’administration YéYéBook.",
+  title: "Page introuvable",
+  description: "La page que vous recherchez n’existe pas ou a été déplacée.",
   robots: { index: false, follow: false },
 }
 

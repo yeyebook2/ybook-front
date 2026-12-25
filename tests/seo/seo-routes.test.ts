@@ -36,7 +36,6 @@ describe("SEO : robots.txt, sitemap.xml & métadonnées Open Graph des fiches li
 
     for (const privatePath of [
       "/admin",
-      "/yeye-admin-admin",
       "/compte",
       "/dashboard",
       "/library",
@@ -48,6 +47,19 @@ describe("SEO : robots.txt, sitemap.xml & métadonnées Open Graph des fiches li
     ]) {
       expect(disallowed).toContain(privatePath)
     }
+
+    // SÉCURITÉ : robots.txt ne doit JAMAIS divulguer la route furtive d'administration
+    expect(disallowed).not.toContain("/yeye-admin-admin")
+    for (const entry of disallowed) {
+      expect(String(entry).toLowerCase()).not.toContain("yeye-admin")
+    }
+  })
+
+  it("SEO-01b : la route furtive d'administration renvoie des métadonnées 404 neutres en noindex", async () => {
+    const { metadata } = await import("@/app/yeye-admin-admin/page")
+    expect(metadata.robots).toEqual({ index: false, follow: false })
+    expect(String(metadata.title).toLowerCase()).not.toContain("admin")
+    expect(String(metadata.description).toLowerCase()).not.toContain("admin")
   })
 
   it("SEO-02 : sitemap.ts inclut les pages publiques et les livres publiés issus de GET /api/v1/books (avec pagination)", async () => {

@@ -297,7 +297,7 @@ export async function getBookReadingProgress(
       percent?: number
       progress?: number
       progress_percent?: number
-    }>(`/library/${bookId}/progress`)
+    }>(`/library/${encodeURIComponent(String(bookId))}/progress`)
     return {
       cfi: res.cfi,
       percent: res.percent ?? res.progress_percent ?? res.progress,
@@ -312,11 +312,11 @@ export async function saveBookReadingProgress(
   data: { cfi: string; percent: number },
 ): Promise<void> {
   try {
-    await apiClient(`/library/${bookId}/progress`, {
+    await apiClient(`/library/${encodeURIComponent(String(bookId))}/progress`, {
       method: "PUT",
       body: JSON.stringify(data),
     })
-  } catch (err) {
-    console.warn("[Library API] Erreur lors de la sauvegarde de progression:", err)
+  } catch {
+    // Progression sauvegardée en local en repli silencieux
   }
 }

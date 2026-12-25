@@ -24,7 +24,9 @@ describe("SÉCURITÉ : Validation Réelle des En-têtes HTTP & CSP (next.config.
     expect(csp).toContain("default-src 'self'")
     expect(csp).toContain("object-src 'none'")
     expect(csp).toContain("base-uri 'self'")
+    expect(csp).toContain("form-action 'self'")
     expect(csp).toContain("frame-src 'self' blob:") // Requis pour les iframes sécurisées d'epubjs
+    expect(csp).not.toContain("frame-src 'self' blob: data:")
 
     // 2. Strict-Transport-Security (HSTS)
     expect(headersMap["Strict-Transport-Security"]).toContain("max-age=63072000")
@@ -39,6 +41,24 @@ describe("SÉCURITÉ : Validation Réelle des En-têtes HTTP & CSP (next.config.
     expect(headersMap["Permissions-Policy"]).toContain("camera=()")
     expect(headersMap["Permissions-Policy"]).toContain("microphone=()")
     expect(headersMap["Permissions-Policy"]).toContain("geolocation=()")
+
+    // 5. Masquage de la signature serveur Next.js (X-Powered-By)
+    expect(nextConfig.poweredByHeader).toBe(false)
+
+    // 6. En-têtes noindex / no-store sur les routes privées & retour paiement
+    for (const privateSource of [
+      "/checkout/:path*",
+      "/dashboard",
+      "/library",
+      "/reader/:path*",
+      "/reinitialiser-mot-de-passe",
+    ]) {
+      const rule = headerConfigs.find((h: any) => h.source === privateSource)
+      expect(rule).toBeDefined()
+      const map = Object.fromEntries(rule.headers.map((h: any) => [h.key, h.value]))
+      expect(map["X-Robots-Tag"]).toContain("noindex")
+      expect(map["Cache-Control"]).toContain("no-store")
+    }
   })
 
   it("CSP-02 : next.config.mjs désactive formellement les SVG arbitraires dans next/image", async () => {

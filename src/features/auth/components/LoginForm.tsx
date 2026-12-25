@@ -53,24 +53,18 @@ export function LoginForm({
     const nextErrors = validateLogin(values)
     setErrors(nextErrors)
     if (hasFieldErrors(nextErrors)) {
-      console.warn("[YéYéBook LoginForm] Erreurs de validation formulaire:", nextErrors)
       return
     }
 
-    console.log("[YéYéBook LoginForm] Début soumission formulaire connexion pour:", values.email.trim())
     setLoading(true)
     try {
       const response = await login(values)
-      console.log("[YéYéBook LoginForm] Réponse reçue de login():", response)
       if (response.ok) {
-        console.log("[YéYéBook LoginForm] Succès, appel de onSuccess avec:", response)
         onSuccess(response)
       } else {
-        console.warn("[YéYéBook LoginForm] Échec auth (response.ok === false):", response.message)
         onError(response.message)
       }
     } catch (error) {
-      console.error("[YéYéBook LoginForm] Exception interceptée lors du login:", error)
       if (error instanceof ApiError) {
         // Détection de la limitation de tentatives (429 AUTH_RATE_LIMITED)
         if (

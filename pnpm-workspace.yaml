@@ -8,6 +8,7 @@ allowBuilds:
 overrides:
   '@xmldom/xmldom': '0.9.12'
   postcss: '8.5.31'
+  semver: '7.8.6'
   source-map-js: '1.2.2'
 patchedDependencies:
   epubjs@0.3.93: patches/epubjs.patch

@@ -61,6 +61,7 @@ import {
 import { SearchInput } from "@/components/ui/SearchInput"
 import { Toast, type ToastVariant } from "@/components/ui/Toast"
 import { ApiError } from "@/lib/api-errors"
+import { escapeHtml, isSafeExternalPaymentUrl } from "@/lib/security"
 import { useDebounce } from "@/hooks/useDebounce"
 import { createOrderApi, initiatePaymentApi } from "@/features/checkout/checkout.api"
 import {
@@ -345,12 +346,7 @@ export default function App({
 
   const showToast = useCallback(
     (message?: string | null, variant: ToastVariant = "default") => {
-      console.log("[YéYéBook Toast] showToast appelé avec:", { message, variant })
       if (!message || typeof message !== "string" || !message.trim()) {
-        console.warn(
-          "[YéYéBook Toast] showToast ignoré car message vide ou non textuel:",
-          message,
-        )
         return
       }
       const clean = message.trim()
@@ -643,10 +639,6 @@ export default function App({
     const duration =
       toast.variant === "error" || toast.variant === "warning" ? 6500 : 4500
     const t = setTimeout(() => {
-      console.log(
-        "[YéYéBook Toast] Auto-masquage du toast après délai:",
-        toast.message,
-      )
       setToast(null)
     }, duration)
     return () => clearTimeout(t)
@@ -688,7 +680,6 @@ export default function App({
     const handleGlobalToast = (e: Event) => {
       const ce = e as CustomEvent<{ message: string; variant?: ToastVariant }>
       if (ce.detail?.message) {
-        console.log("[YéYéBook Toast] Événement global 'yeyebook:toast' intercepté:", ce.detail)
         setToast({
           message: ce.detail.message,
           variant: ce.detail.variant || "default",
@@ -704,7 +695,6 @@ export default function App({
   useEffect(() => {
     const pending = consumePendingToast()
     if (pending) {
-      console.log("[YéYéBook Toast] Pending toast consommé (vue ou montage):", pending)
       setToast(pending)
     }
   }, [view])
@@ -949,9 +939,25 @@ export default function App({
       }
 
       if (paymentRes.payment?.payment_url) {
+        if (!isSafeExternalPaymentUrl(paymentRes.payment.payment_url)) {
+          throw new Error(
+            "L’URL de redirection vers la passerelle de paiement est invalide ou non sécurisée.",
+          )
+        }
         showToast("Redirection vers la passerelle sécurisée FedaPay...", "success")
         window.location.href = paymentRes.payment.payment_url
         return
+      }
+
+      const serverConfirmedPaid =
+        paymentRes.payment?.status === "completed" ||
+        paymentRes.payment?.status === "approved" ||
+        orderRes.order?.status === "paid"
+
+      if (!serverConfirmedPaid) {
+        throw new Error(
+          "Impossible d’obtenir le lien de paiement sécurisé FedaPay. Votre panier a été conservé.",
+        )
       }
 
       setLibrary((prev) =>
@@ -962,7 +968,6 @@ export default function App({
       setView("confirmation")
       showToast("Paiement confirmé — bonne lecture !", "success")
     } catch (err) {
-      console.error("[YéYéBook Checkout] Erreur lors de la commande ou du paiement:", err)
       showToast(
         err instanceof Error
           ? err.message
@@ -1205,10 +1210,17 @@ export default function App({
 
   const handleDownloadInvoice = (order: Order) => {
     const shortId = order.id.toUpperCase()
-    const customerName = order.customer || sessionUser?.name || "Client YéYéBook"
-    const customerEmail = order.email || sessionUser?.email || "Non renseigné"
-    const dateFormatted = order.date || new Date().toLocaleDateString("fr-FR")
-    const totalFormatted = formatPrice(order.total)
+    const safeShortId = escapeHtml(shortId)
+    const safeCustomerName = escapeHtml(
+      order.customer || sessionUser?.name || "Client YéYéBook",
+    )
+    const safeCustomerEmail = escapeHtml(
+      order.email || sessionUser?.email || "Non renseigné",
+    )
+    const safeDateFormatted = escapeHtml(
+      order.date || new Date().toLocaleDateString("fr-FR"),
+    )
+    const safeTotalFormatted = escapeHtml(formatPrice(order.total))
 
     const itemsRows = order.items
       .map((it) => {
@@ -1216,10 +1228,10 @@ export default function App({
         const qty = it.quantity || 1
         return `
         <tr>
-          <td style="padding: 10px 12px; border-bottom: 1px solid #f0f0f0;"><strong>${it.title}</strong></td>
-          <td style="padding: 10px 12px; border-bottom: 1px solid #f0f0f0; text-align: center;">${qty}</td>
-          <td style="padding: 10px 12px; border-bottom: 1px solid #f0f0f0; text-align: right;">${formatPrice(itemPrice)}</td>
-          <td style="padding: 10px 12px; border-bottom: 1px solid #f0f0f0; text-align: right; font-weight: 600;">${formatPrice(itemPrice * qty)}</td>
+          <td style="padding: 10px 12px; border-bottom: 1px solid #f0f0f0;"><strong>${escapeHtml(it.title)}</strong></td>
+          <td style="padding: 10px 12px; border-bottom: 1px solid #f0f0f0; text-align: center;">${escapeHtml(qty)}</td>
+          <td style="padding: 10px 12px; border-bottom: 1px solid #f0f0f0; text-align: right;">${escapeHtml(formatPrice(itemPrice))}</td>
+          <td style="padding: 10px 12px; border-bottom: 1px solid #f0f0f0; text-align: right; font-weight: 600;">${escapeHtml(formatPrice(itemPrice * qty))}</td>
         </tr>`
       })
       .join("")
@@ -1228,7 +1240,8 @@ export default function App({
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <title>Facture ${shortId} - YéYéBook</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+  <title>Facture ${safeShortId} - YéYéBook</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #100908; margin: 0; padding: 32px; background: #fafafa; }
     .card { max-width: 680px; margin: 0 auto; background: #fff; border: 1px solid #e8e8e8; border-radius: 12px; padding: 36px; box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
@@ -1253,16 +1266,16 @@ export default function App({
         <div style="font-size: 12px; color: #999;">https://www.yeyebook.africa</div>
       </div>
       <div style="text-align: right;">
-        <div style="font-size: 16px; font-weight: 700;">Facture ${shortId}</div>
-        <div style="font-size: 12px; color: #666; margin-top: 2px;">Date : ${dateFormatted}</div>
+        <div style="font-size: 16px; font-weight: 700;">Facture ${safeShortId}</div>
+        <div style="font-size: 12px; color: #666; margin-top: 2px;">Date : ${safeDateFormatted}</div>
         <span class="badge">Payée</span>
       </div>
     </div>
     <div class="meta">
       <div>
         <strong>Client :</strong><br>
-        ${customerName}<br>
-        ${customerEmail}
+        ${safeCustomerName}<br>
+        ${safeCustomerEmail}
       </div>
       <div style="text-align: right;">
         <strong>Règlement :</strong><br>
@@ -1285,16 +1298,13 @@ export default function App({
     </table>
     <div class="total-line">
       <div style="font-size: 13px; color: #555;">Montant total payé (TTC en FCFA) :</div>
-      <div class="total-val">${totalFormatted}</div>
+      <div class="total-val">${safeTotalFormatted}</div>
     </div>
     <div class="footer">
       <div>Mention : <strong>Facture acquittée</strong> — vos e-books sont accessibles dans votre bibliothèque.</div>
       <div>Merci pour votre achat.</div>
     </div>
   </div>
-  <script>
-    window.addEventListener('DOMContentLoaded', () => { setTimeout(() => { window.print(); }, 300); });
-  </script>
 </body>
 </html>`
 
@@ -1302,14 +1312,18 @@ export default function App({
     if (win) {
       win.document.write(html)
       win.document.close()
+      setTimeout(() => {
+        try {
+          win.focus()
+          win.print()
+        } catch {}
+      }, 300)
     } else {
       showToast(`Facture ${shortId} prête.`, "success")
     }
   }
   const handleAuthenticated = (response: AuthApiResponse) => {
-    console.log("[YéYéBook Auth] Authentification réussie (handleAuthenticated):", response)
     if (!response.user) {
-      console.error("[YéYéBook Auth] Erreur: response.user manquant:", response)
       showAuthError("La session n’a pas pu être initialisée.")
       return
     }
@@ -1319,7 +1333,6 @@ export default function App({
       typeof response.message === "string" && response.message.trim().length > 0
         ? response.message.trim()
         : "Connexion réussie."
-    console.log("[YéYéBook Auth] Déclenchement du toast de succès:", msg)
     showToast(msg, "success")
     const isAdmin = isAdminUser(response.user)
     if (isAdmin) {
@@ -1331,7 +1344,6 @@ export default function App({
     }
   }
   const handleLogout = async () => {
-    console.log("[YéYéBook Auth] Déconnexion (handleLogout)")
     isLoggingOutRef.current = true
     try {
       await logout()

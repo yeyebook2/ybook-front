@@ -23,11 +23,22 @@ const REDIRECT_DELAY_MS = 2500
 export function ResetPasswordPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const token = searchParams.get("token")?.trim() ?? ""
+  const urlToken = searchParams.get("token")?.trim() ?? ""
+  const [token, setToken] = useState(urlToken)
 
   const [status, setStatus] = useState<ResetViewStatus>("form")
   const [statusMessage, setStatusMessage] = useState("")
   const [toast, setToast] = useState<ToastState>(null)
+
+  useEffect(() => {
+    if (!urlToken) return
+    setToken(urlToken)
+    if (typeof window !== "undefined" && window.location.search) {
+      try {
+        window.history.replaceState(null, "", window.location.pathname)
+      } catch {}
+    }
+  }, [urlToken])
 
   const showToast = useCallback(
     (message: string, variant: ToastVariant = "default") => {

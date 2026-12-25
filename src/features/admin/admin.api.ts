@@ -81,28 +81,37 @@ export async function updateAdminBookApi(
   id: string,
   data: Partial<AdminBookInput>,
 ): Promise<{ success: boolean; book?: AdminBook }> {
-  return request<{ success: boolean; message: string; book?: AdminBook }>(`/books/${id}`, {
-    method: "PUT",
-    body: JSON.stringify(data),
-  })
+  return request<{ success: boolean; message: string; book?: AdminBook }>(
+    `/books/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(data),
+    },
+  )
 }
 
 export async function toggleBookPublishApi(
   id: string,
   status: "published" | "draft",
 ): Promise<{ success: boolean; status: string }> {
-  return request<{ success: boolean; status: string }>(`/books/${id}/status`, {
-    method: "PATCH",
-    body: JSON.stringify({ status }),
-  })
+  return request<{ success: boolean; status: string }>(
+    `/books/${encodeURIComponent(id)}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    },
+  )
 }
 
 export async function deleteAdminBookApi(
   id: string,
 ): Promise<{ success: boolean; message?: string }> {
-  return request<{ success: boolean; message: string }>(`/books/${id}`, {
-    method: "DELETE",
-  })
+  return request<{ success: boolean; message: string }>(
+    `/books/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+    },
+  )
 }
 
 export async function getAdminOrdersApi(params?: {
@@ -142,10 +151,13 @@ export async function updateOrderStatusApi(
   orderId: string,
   status: "paid" | "pending" | "cancelled" | "refunded",
 ): Promise<{ success: boolean }> {
-  return request<{ success: boolean; message: string }>(`/orders/${orderId}/status`, {
-    method: "PATCH",
-    body: JSON.stringify({ status }),
-  })
+  return request<{ success: boolean; message: string }>(
+    `/orders/${encodeURIComponent(orderId)}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    },
+  )
 }
 
 export async function uploadCoverApi(file: File): Promise<UploadCoverResponse> {
@@ -196,9 +208,12 @@ export async function getAdminReviewsApi(params?: {
 export async function deleteAdminReviewApi(
   id: string,
 ): Promise<{ success: boolean; message?: string }> {
-  return request<{ success: boolean; message?: string }>(`/reviews/${id}`, {
-    method: "DELETE",
-  })
+  return request<{ success: boolean; message?: string }>(
+    `/reviews/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+    },
+  )
 }
 
 
