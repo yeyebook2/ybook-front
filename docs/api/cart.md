@@ -1,18 +1,16 @@
 # API Panier
 
-## Contrat cible
+## Endpoints consommés
 
 ```http
 GET    /api/v1/cart
 POST   /api/v1/cart/items
-PUT    /api/v1/cart/items/{id}
-DELETE /api/v1/cart/items/{id}
-POST   /api/v1/cart/apply-coupon
+DELETE /api/v1/cart/items/{book_id}
 DELETE /api/v1/cart/clear
 ```
 
-## État actuel
+## Comportement invité vs compte connecté
 
-L’API panier n’est pas encore branchée. Le panier existant conserve temporairement les sélections réelles de l’utilisateur dans `localStorage`; il ne précharge aucun article fictif. Cette persistance locale n’est pas un jeu de données mock, mais elle devra être remplacée ou synchronisée avec le serveur.
-
-La stratégie de fusion entre panier invité et panier authentifié doit être définie avec le backend. Aucun code promotionnel, frais ou paiement ne doit être simulé en production.
+- **Visiteur non connecté (invité)** : le panier est stocké uniquement sous la clé locale `yeyebook-cart` et n'est jamais contaminé par un compte authentifié.
+- **Connexion (`login` / `register` / reprise de session)** : le frontend recharge le panier du compte depuis `GET /api/v1/cart` (`credentials: "include"`). Si le visiteur avait ajouté des articles avant de se connecter, ils sont fusionnés dans le panier du compte et le panier invité local est aussitôt purgé. Si l'endpoint `/api/v1/cart` répond `404`/`405`/`501`, un stockage isolé par utilisateur (`yeyebook-cart-user-<id>`) sert de repli sans jamais écrire dans `yeyebook-cart`.
+- **Déconnexion (`logout`, `logout-all`, suppression de compte, expiration de session)** : le panier en mémoire, le badge compteur, toutes les clés locales de panier (`yeyebook-cart` et `yeyebook-cart-user-*`), le profil en cache, le téléphone, la progression locale, la bibliothèque et les reçus de transaction en `sessionStorage` sont immédiatement vidés afin de protéger la confidentialité sur un appareil partagé.

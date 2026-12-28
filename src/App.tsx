@@ -70,6 +70,7 @@ import {
   createAdminBookApi,
   deleteAdminBookApi,
   deleteAdminReviewApi,
+  formatManualChangeLabel,
   getAdminBooksApi,
   getAdminOrdersApi,
   getAdminReviewsApi,
@@ -80,8 +81,14 @@ import {
   updateOrderStatusApi,
   uploadCoverApi,
   uploadEpubApi,
+  type UpdateOrderStatusResponse,
 } from "@/features/admin"
-import type { AdminBook, AdminReview, AdminStats } from "@/features/admin/types"
+import type {
+  AdminBook,
+  AdminOrderManualChange,
+  AdminReview,
+  AdminStats,
+} from "@/features/admin/types"
 import { LegalModal, type LegalModalType } from "@/components/ui/LegalModal"
 const ybookSymbol = "/brand/ybook-symbol-primary.png"
 const faviconPng = "/brand/ybook-favicon-180.png"
@@ -91,6 +98,7 @@ import { RegisterPage } from "@/features/auth/pages/RegisterPage"
 import { AuthGuard } from "@/features/auth/components/AuthGuard"
 import { RoleGuard } from "@/features/auth/components/RoleGuard"
 import {
+  clearLocalAuthCache,
   deleteAccount,
   getCachedUser,
   getCurrentUser,
@@ -116,7 +124,20 @@ import {
   getMyOrders,
 } from "@/features/dashboard/dashboard.api"
 import type { DashboardBook, LibraryStats } from "@/features/dashboard/types"
-import { loadCart, MAX_CART_QUANTITY, saveCart } from "@/features/cart"
+import {
+  addCartItemApi,
+  clearAllCartStorage,
+  clearCartApi,
+  clearGuestCart,
+  getCartApi,
+  loadCart,
+  loadUserCart,
+  MAX_CART_QUANTITY,
+  mergeUniqueCartItems,
+  removeCartItemApi,
+  saveCart,
+  saveUserCart,
+} from "@/features/cart"
 import type { CartItem } from "@/features/cart"
 import { CatalogPage } from "@/features/catalog/pages/CatalogPage"
 import { getCatalog } from "@/features/catalog/catalog.api"
@@ -200,6 +221,7 @@ type Order = {
   total: number
   date: string
   status: OrderStatus
+  manualChange?: AdminOrderManualChange | null
 }
 type CheckoutDetails = {
   name: string
@@ -288,8 +310,11 @@ export default function App({
   viewRef.current = view
 
   const clearClientSessionState = useCallback(() => {
+    clearLocalAuthCache()
     sessionUserRef.current = null
     setSessionUser(null)
+    setCartItems([])
+    setCartOpen(false)
     setLibrary([])
     setPurchasedBooks([])
     setLibraryStats(null)
@@ -509,11 +534,86 @@ export default function App({
     }
   }, [])
 
+  const persistCartForUser = useCallback(
+    (items: CartItem[], userId?: string | null) => {
+      if (userId) {
+        saveUserCart(userId, items)
+      } else {
+        saveCart(items)
+      }
+    },
+    [],
+  )
+
+  const syncAuthenticatedCart = useCallback(
+    async (userId: string, options?: { mergeGuestCart?: boolean }) => {
+      const guestItems = options?.mergeGuestCart ? loadCart() : []
+      try {
+        const apiCart = await getCartApi()
+        if (sessionUserRef.current?.id !== userId) return
+
+        if (apiCart.supported) {
+          let finalItems = apiCart.items
+          if (guestItems.length > 0) {
+            const serverIds = new Set(apiCart.items.map((item) => item.bookId))
+            const toPush = guestItems.filter(
+              (item) => !serverIds.has(item.bookId),
+            )
+            if (toPush.length > 0) {
+              await Promise.all(
+                toPush.map((item) => addCartItemApi(item.bookId)),
+              )
+              if (sessionUserRef.current?.id !== userId) return
+            }
+            finalItems = mergeUniqueCartItems(apiCart.items, guestItems)
+            clearGuestCart()
+          }
+          setCartItems(finalItems)
+          saveUserCart(userId, finalItems)
+          setCartHydrated(true)
+          return
+        }
+
+        // Repli propre si l'endpoint /api/v1/cart n'est pas encore exposé
+        const scopedItems = mergeUniqueCartItems(
+          loadUserCart(userId),
+          guestItems,
+        )
+        if (guestItems.length > 0) {
+          clearGuestCart()
+        }
+        setCartItems(scopedItems)
+        saveUserCart(userId, scopedItems)
+        setCartHydrated(true)
+      } catch (err) {
+        console.warn("[YéYéBook] Erreur chargement panier API:", err)
+        if (sessionUserRef.current?.id !== userId) return
+        const fallbackItems = mergeUniqueCartItems(
+          loadUserCart(userId),
+          guestItems,
+        )
+        if (guestItems.length > 0) {
+          clearGuestCart()
+        }
+        setCartItems(fallbackItems)
+        saveUserCart(userId, fallbackItems)
+        setCartHydrated(true)
+      }
+    },
+    [],
+  )
+
   useEffect(() => {
     const cached = getCachedUser()
     if (cached) {
+      sessionUserRef.current = cached
       setSessionUser(cached)
+      setCartItems(loadUserCart(cached.id))
+      setCartHydrated(true)
       setSessionChecked(true)
+    } else {
+      setCartItems(loadCart())
+      setCartHydrated(true)
     }
     try {
       const saved = localStorage.getItem("yeyebook-library-view-mode")
@@ -524,17 +624,33 @@ export default function App({
 
   useEffect(() => {
     let active = true
+    const hadCachedUser = Boolean(getCachedUser())
     void getCurrentUser()
       .then((user) => {
         if (!active) return
-        setSessionUser(user)
         if (user) {
+          sessionUserRef.current = user
+          setSessionUser(user)
           void refreshLibrary()
+          void syncAuthenticatedCart(user.id)
+        } else {
+          if (hadCachedUser) {
+            clearClientSessionState()
+          } else {
+            sessionUserRef.current = null
+            setSessionUser(null)
+            setCartItems(loadCart())
+            setCartHydrated(true)
+          }
         }
       })
       .catch(() => {
         if (!active) return
-        setSessionUser(null)
+        if (hadCachedUser) {
+          clearClientSessionState()
+        } else {
+          setSessionUser(null)
+        }
       })
       .finally(() => {
         if (active) setSessionChecked(true)
@@ -543,7 +659,7 @@ export default function App({
     return () => {
       active = false
     }
-  }, [refreshLibrary])
+  }, [clearClientSessionState, refreshLibrary, syncAuthenticatedCart])
 
   useEffect(() => {
     try {
@@ -670,8 +786,6 @@ export default function App({
   }, [view, selectedBookId])
 
   useEffect(() => {
-    setCartItems(loadCart())
-    setCartHydrated(true)
     setProgress(loadProgress(sessionUser?.id))
     setProgressHydrated(true)
   }, [sessionUser?.id])
@@ -699,21 +813,15 @@ export default function App({
     }
   }, [view])
   useEffect(() => {
-    if (!cartHydrated) return
-    saveCart(cartItems)
-  }, [cartHydrated, cartItems])
-  useEffect(() => {
-    if (!progressHydrated) return
+    if (!progressHydrated || !sessionUser?.id) return
+    if (Object.keys(progress).length === 0) return
     try {
       localStorage.setItem(
-        getProgressKey(sessionUser?.id),
+        getProgressKey(sessionUser.id),
         JSON.stringify(progress),
       )
     } catch {}
   }, [progressHydrated, progress, sessionUser?.id])
-  useEffect(() => {
-    setProgress(loadProgress(sessionUser?.id))
-  }, [sessionUser?.id])
   useEffect(() => {
     document.title = "YéYéBook — Le nouveau souffle de la littérature africaine"
     let link = document.querySelector<HTMLLinkElement>("link[rel='icon']")
@@ -861,9 +969,10 @@ export default function App({
       return
     }
 
+    const currentUserId = sessionUserRef.current?.id ?? null
     setCartItems((prev) => {
       if (prev.some((item) => item.bookId === bookId)) return prev
-      return [
+      const next: CartItem[] = [
         ...prev,
         {
           bookId,
@@ -875,7 +984,12 @@ export default function App({
           slug: book?.slug,
         },
       ]
+      persistCartForUser(next, currentUserId)
+      return next
     })
+    if (currentUserId) {
+      void addCartItemApi(bookId)
+    }
 
     showToast(`« ${book?.title ?? "Livre"} » ajouté au panier`, "success")
     if (shouldOpenCart) setCartOpen(true)
@@ -892,8 +1006,17 @@ export default function App({
     })
   }
 
-  const removeItem = (bookId: string) =>
-    setCartItems((prev) => prev.filter((i) => i.bookId !== bookId))
+  const removeItem = (bookId: string) => {
+    const currentUserId = sessionUserRef.current?.id ?? null
+    setCartItems((prev) => {
+      const next = prev.filter((i) => i.bookId !== bookId)
+      persistCartForUser(next, currentUserId)
+      return next
+    })
+    if (currentUserId) {
+      void removeCartItemApi(bookId)
+    }
+  }
 
   const placeOrder = async (details: CheckoutDetails) => {
     if (cartItems.length === 0) {
@@ -964,6 +1087,8 @@ export default function App({
         Array.from(new Set([...prev, ...cartItems.map((i) => i.bookId)])),
       )
       setCartItems([])
+      clearAllCartStorage()
+      void clearCartApi()
       void refreshLibrary()
       setView("confirmation")
       showToast("Paiement confirmé — bonne lecture !", "success")
@@ -1033,7 +1158,11 @@ export default function App({
   const deleteBook = async (id: string) => {
     const book = books.find((b) => b.id === id)
     setBooks((prev) => prev.filter((b) => b.id !== id))
-    setCartItems((prev) => prev.filter((item) => item.bookId !== id))
+    setCartItems((prev) => {
+      const next = prev.filter((item) => item.bookId !== id)
+      persistCartForUser(next, sessionUserRef.current?.id ?? null)
+      return next
+    })
 
     try {
       const res = await deleteAdminBookApi(id)
@@ -1072,17 +1201,43 @@ export default function App({
     }
   }
 
-  const setOrderStatus = async (id: string, status: OrderStatus) => {
-    setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)))
-    showToast(
-      `Commande ${id} passée à « ${ORDER_STATUS[status]?.label ?? status} »`,
-      "default",
-    )
-
+  const setOrderStatus = async (
+    id: string,
+    status: OrderStatus,
+  ): Promise<UpdateOrderStatusResponse> => {
     try {
-      await updateOrderStatusApi(id, status)
+      const res = await updateOrderStatusApi(id, status)
+      const nextManualChange =
+        res.manual_change ?? res.order?.manual_change ?? undefined
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === id
+            ? {
+                ...o,
+                status,
+                ...(nextManualChange !== undefined
+                  ? { manualChange: nextManualChange }
+                  : {}),
+              }
+            : o,
+        ),
+      )
+      showToast(
+        `Commande ${id.slice(0, 8).toUpperCase()} passée à « ${ORDER_STATUS[status]?.label ?? status} »`,
+        "success",
+      )
+      return res
     } catch (err) {
-      console.warn("[Admin API] Synchronisation statut commande:", err)
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Impossible de modifier le statut de la commande."
+      const variant =
+        err instanceof ApiError && err.code === "STATUS_UNCHANGED"
+          ? "warning"
+          : "error"
+      showToast(message, variant)
+      throw err
     }
   }
   const startReading = (
@@ -1327,8 +1482,11 @@ export default function App({
       showAuthError("La session n’a pas pu être initialisée.")
       return
     }
+    sessionUserRef.current = response.user
     setSessionUser(response.user)
     setProgress(loadProgress(response.user.id))
+    void refreshLibrary()
+    void syncAuthenticatedCart(response.user.id, { mergeGuestCart: true })
     const msg =
       typeof response.message === "string" && response.message.trim().length > 0
         ? response.message.trim()
@@ -1393,13 +1551,6 @@ export default function App({
     try {
       const res = await deleteAccount(payload)
       clearClientSessionState()
-      setCartItems([])
-      saveCart([])
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.removeItem("ybook-library-refresh-needed")
-        } catch {}
-      }
       showToast(res.message || "Votre compte a été supprimé.", "success")
       setView("home")
       router.push("/")
@@ -3745,7 +3896,10 @@ function AdminView({
   onSaveBook: (book: Book) => void
   onDeleteBook: (id: string) => void
   onTogglePublish: (id: string) => void
-  onSetOrderStatus: (id: string, status: OrderStatus) => void | Promise<void>
+  onSetOrderStatus: (
+    id: string,
+    status: OrderStatus,
+  ) => Promise<UpdateOrderStatusResponse | void> | void
   onExit: () => void
 }) {
   const [tab, setTab] = useState<AdminTab>("dashboard")
@@ -3808,6 +3962,7 @@ function AdminView({
           })
         : "",
       status: o.status as OrderStatus,
+      manualChange: o.manual_change ?? null,
     }
   }
 
@@ -3925,16 +4080,30 @@ function AdminView({
     id: string,
     newStatus: OrderStatus,
   ) => {
-    // Mettre à jour immédiatement l'état local
-    setApiOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status: newStatus } : o)))
     try {
-      await onSetOrderStatus(id, newStatus)
-    } finally {
-      // Rappeler /admin/stats et fetchOrders après le changement de statut comme requis par le backend
+      const res = await onSetOrderStatus(id, newStatus)
+      const nextManualChange =
+        res?.manual_change ?? res?.order?.manual_change ?? undefined
+      setApiOrders((prev) =>
+        prev.map((o) =>
+          o.id === id
+            ? {
+                ...o,
+                status: newStatus,
+                ...(nextManualChange !== undefined
+                  ? { manualChange: nextManualChange }
+                  : {}),
+              }
+            : o,
+        ),
+      )
       await Promise.all([
         refreshStatsAndOrders(),
         fetchOrders(orderFilter, orderSearch, orderPage),
       ])
+    } catch (err) {
+      await fetchOrders(orderFilter, orderSearch, orderPage)
+      throw err
     }
   }
 
@@ -5376,17 +5545,24 @@ function AdminView({
                                 {formatPrice(o.total)}
                               </td>
                               <td className="px-lg sm:px-xl py-md">
-                                <div className="flex flex-wrap items-center justify-end gap-sm">
-                                  <StatusPill status={o.status} />
-                                  <button
-                                    type="button"
-                                    onClick={() => setStatusModalOrder(o)}
-                                    aria-label={`Modifier le statut de la commande ${o.id.slice(0, 8).toUpperCase()}`}
-                                    className="inline-flex items-center gap-xs rounded-corner-md border border-border-secondary bg-surface-secondary-bg px-sm py-xs text-video-title font-medium text-text-secondary transition-colors hover:border-brand-primary hover:text-text-primary cursor-pointer"
-                                  >
-                                    <Pencil className="w-3 h-3" aria-hidden="true" />
-                                    <span>Modifier</span>
-                                  </button>
+                                <div className="flex flex-col items-end gap-xs">
+                                  <div className="flex flex-wrap items-center justify-end gap-sm">
+                                    <StatusPill status={o.status} />
+                                    <button
+                                      type="button"
+                                      onClick={() => setStatusModalOrder(o)}
+                                      aria-label={`Modifier le statut de la commande ${o.id.slice(0, 8).toUpperCase()}`}
+                                      className="inline-flex items-center gap-xs rounded-corner-md border border-border-secondary bg-surface-secondary-bg px-sm py-xs text-video-title font-medium text-text-secondary transition-colors hover:border-brand-primary hover:text-text-primary cursor-pointer"
+                                    >
+                                      <Pencil className="w-3 h-3" aria-hidden="true" />
+                                      <span>Modifier</span>
+                                    </button>
+                                  </div>
+                                  {formatManualChangeLabel(o.manualChange) && (
+                                    <p className="text-[11px] text-text-tertiary text-right leading-snug max-w-[260px]">
+                                      {formatManualChangeLabel(o.manualChange)}
+                                    </p>
+                                  )}
                                 </div>
                               </td>
                             </tr>

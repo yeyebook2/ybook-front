@@ -100,6 +100,15 @@ export type UploadEpubResponse = {
   message?: string
 }
 
+export type AdminOrderStatus = "paid" | "pending" | "cancelled" | "refunded"
+
+export type AdminOrderManualChange = {
+  by: string
+  at: string
+  from: AdminOrderStatus
+  to: AdminOrderStatus
+}
+
 export type AdminOrderItem = {
   book_id: string
   title: string
@@ -114,9 +123,10 @@ export type AdminOrder = {
   customer_email?: string
   customer_phone?: string
   provider: string
-  status: "paid" | "pending" | "cancelled" | "refunded"
+  status: AdminOrderStatus
   total_amount: number
   currency?: string
   created_at: string
   items: AdminOrderItem[]
+  manual_change?: AdminOrderManualChange | null
 }

@@ -1,9 +1,24 @@
 import { useEffect, useState } from "react"
-import { AlertTriangle, Loader2, ShieldAlert, X } from "lucide-react"
+import {
+  AlertTriangle,
+  ArrowRight,
+  Info,
+  Loader2,
+  ShieldAlert,
+  X,
+} from "lucide-react"
 
 import { formatPrice } from "@/features/catalog/catalog.utils"
+import type { AdminOrderManualChange, AdminOrderStatus } from "./types"
 
-export type AdminOrderStatusValue = "paid" | "pending" | "refunded" | "cancelled"
+export type AdminOrderStatusValue = AdminOrderStatus
+
+export const ADMIN_ORDER_STATUS_LABELS: Record<AdminOrderStatusValue, string> = {
+  paid: "Payée",
+  pending: "En attente",
+  cancelled: "Expirée / Annulée",
+  refunded: "Remboursée",
+}
 
 export const ADMIN_ORDER_STATUS_OPTIONS: Array<{
   value: AdminOrderStatusValue
@@ -12,8 +27,12 @@ export const ADMIN_ORDER_STATUS_OPTIONS: Array<{
   { value: "pending", label: "En attente" },
   { value: "cancelled", label: "Expirée / Annulée" },
   { value: "refunded", label: "Remboursée" },
-  { value: "paid", label: "Payée (cas exceptionnel)" },
+  { value: "paid", label: "Payée (paiement reçu autrement)" },
 ]
+
+export function getOrderStatusLabel(status: AdminOrderStatusValue): string {
+  return ADMIN_ORDER_STATUS_LABELS[status] ?? status
+}
 
 export function getOrderItemsAccessSummary(status: AdminOrderStatusValue): {
   label: string
@@ -51,6 +70,77 @@ export function isExceptionalPaidOverride(
   return currentStatus !== "paid" && nextStatus === "paid"
 }
 
+export function getOrderStatusChangeConfirmation(
+  from: AdminOrderStatusValue,
+  to: AdminOrderStatusValue,
+): {
+  tone: "danger" | "warning" | "info"
+  requiresCheckbox: boolean
+  message: string
+} {
+  if (isExceptionalPaidOverride(from, to)) {
+    return {
+      tone: "danger",
+      requiresCheckbox: true,
+      message:
+        "Le client recevra le livre dans sa bibliothèque, sans paiement FedaPay. À utiliser seulement pour un paiement reçu autrement.",
+    }
+  }
+  if (from === "paid" && (to === "refunded" || to === "cancelled")) {
+    return {
+      tone: "warning",
+      requiresCheckbox: false,
+      message: "Le client perdra l'accès au livre.",
+    }
+  }
+  return {
+    tone: "info",
+    requiresCheckbox: false,
+    message: "Confirmer le changement de statut ?",
+  }
+}
+
+function normalizeUtcIsoString(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return trimmed
+  // Si aucune info de fuseau horaire (Z ou +HH:MM / -HH:MM), traiter comme UTC
+  if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+    return trimmed
+  }
+  return `${trimmed}Z`
+}
+
+/**
+ * Formate une date ISO UTC en heure locale de Lomé (Africa/Lome, GMT+0).
+ */
+export function formatLomeDateTime(isoUtc: string): string {
+  const date = new Date(normalizeUtcIsoString(isoUtc))
+  if (Number.isNaN(date.getTime())) return isoUtc
+
+  const datePart = new Intl.DateTimeFormat("fr-FR", {
+    timeZone: "Africa/Lome",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(date)
+
+  const timePart = new Intl.DateTimeFormat("fr-FR", {
+    timeZone: "Africa/Lome",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date)
+
+  return `${datePart} à ${timePart}`
+}
+
+export function formatManualChangeLabel(
+  manualChange?: AdminOrderManualChange | null,
+): string | null {
+  if (!manualChange?.by || !manualChange?.at) return null
+  return `Modifié par ${manualChange.by} le ${formatLomeDateTime(manualChange.at)}`
+}
+
 type AdminOrderStatusModalProps = {
   order: {
     id: string
@@ -58,6 +148,7 @@ type AdminOrderStatusModalProps = {
     email?: string
     total: number
     status: AdminOrderStatusValue
+    manualChange?: AdminOrderManualChange | null
   } | null
   onClose: () => void
   onConfirm: (orderId: string, nextStatus: AdminOrderStatusValue) => Promise<void>
@@ -65,8 +156,8 @@ type AdminOrderStatusModalProps = {
 
 /**
  * Fenêtre de confirmation contrôlée pour modifier manuellement le statut
- * d'une commande côté administration. Empêche tout passage accidentel en
- * « Payée » sans confirmation explicite d'un cas exceptionnel.
+ * d'une commande côté administration. Affiche l'ancien et le nouveau statut
+ * avec le message d'avertissement adapté avant toute validation.
  */
 export function AdminOrderStatusModal({
   order,
@@ -78,12 +169,14 @@ export function AdminOrderStatusModal({
   )
   const [exceptionalConfirmed, setExceptionalConfirmed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!order) return
     setNextStatus(order.status)
     setExceptionalConfirmed(false)
     setSubmitting(false)
+    setError(null)
   }, [order])
 
   useEffect(() => {
@@ -100,23 +193,26 @@ export function AdminOrderStatusModal({
   if (!order) return null
 
   const unchanged = nextStatus === order.status
-  const needsExceptionalCheck = isExceptionalPaidOverride(
-    order.status,
-    nextStatus,
-  )
-  const revokesAccess =
-    order.status === "paid" &&
-    (nextStatus === "cancelled" || nextStatus === "refunded")
+  const confirmation = getOrderStatusChangeConfirmation(order.status, nextStatus)
+  const needsExceptionalCheck = confirmation.requiresCheckbox
   const canSubmit =
     !submitting && !unchanged && (!needsExceptionalCheck || exceptionalConfirmed)
+  const manualChangeText = formatManualChangeLabel(order.manualChange)
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!canSubmit) return
+    setError(null)
     setSubmitting(true)
     try {
       await onConfirm(order.id, nextStatus)
       onClose()
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Impossible de modifier le statut de cette commande."
+      setError(message)
     } finally {
       setSubmitting(false)
     }
@@ -133,7 +229,7 @@ export function AdminOrderStatusModal({
       }}
     >
       <div
-        className="relative flex max-h-[92dvh] w-full max-w-[500px] flex-col overflow-hidden rounded-corner-xl border border-border-secondary bg-surface-bg shadow-2xl"
+        className="relative flex max-h-[92dvh] w-full max-w-[520px] flex-col overflow-hidden rounded-corner-xl border border-border-secondary bg-surface-bg shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-md border-b border-border-secondary bg-surface-secondary-bg/60 p-lg sm:p-xl">
@@ -151,6 +247,11 @@ export function AdminOrderStatusModal({
               </span>{" "}
               · {order.customer} · {formatPrice(order.total)}
             </p>
+            {manualChangeText && (
+              <p className="mt-xs text-[11px] text-text-tertiary">
+                {manualChangeText}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -165,6 +266,15 @@ export function AdminOrderStatusModal({
 
         <form onSubmit={handleSubmit} className="flex flex-col overflow-y-auto">
           <div className="flex flex-col gap-lg p-lg sm:p-2xl">
+            {error && (
+              <div
+                className="rounded-corner-md border border-danger/30 bg-state-error-bg p-md text-label-sm font-medium text-danger"
+                role="alert"
+              >
+                {error}
+              </div>
+            )}
+
             <div>
               <label
                 htmlFor="admin-order-next-status"
@@ -179,6 +289,7 @@ export function AdminOrderStatusModal({
                 onChange={(event) => {
                   setNextStatus(event.target.value as AdminOrderStatusValue)
                   setExceptionalConfirmed(false)
+                  setError(null)
                 }}
                 className="w-full cursor-pointer rounded-corner-md border border-border-secondary bg-surface-secondary-bg px-lg py-md text-label-sm font-medium text-text-primary focus:border-brand-primary focus:outline-none"
               >
@@ -190,59 +301,77 @@ export function AdminOrderStatusModal({
               </select>
             </div>
 
-            {needsExceptionalCheck && (
-              <div
-                className="flex flex-col gap-md rounded-corner-lg border border-danger/30 bg-state-error-bg p-lg"
-                role="alert"
-              >
-                <div className="flex items-start gap-sm text-danger">
-                  <AlertTriangle
-                    className="mt-0.5 h-5 w-5 shrink-0"
+            {!unchanged && (
+              <div className="flex flex-col gap-md">
+                {/* Récapitulatif explicite ancien statut -> nouveau statut */}
+                <div className="flex flex-wrap items-center justify-center gap-sm rounded-corner-md border border-border-secondary bg-surface-secondary-bg px-lg py-md text-label-sm">
+                  <span className="font-medium text-text-secondary">
+                    {getOrderStatusLabel(order.status)}
+                  </span>
+                  <ArrowRight
+                    className="h-4 w-4 text-text-tertiary shrink-0"
                     aria-hidden="true"
                   />
-                  <div className="space-y-xs text-label-sm">
-                    <p className="font-semibold">
-                      Validation manuelle réservée aux cas exceptionnels
-                    </p>
-                    <p className="text-text-secondary">
-                      Passer cette commande en « Payée » accordera immédiatement
-                      l’accès aux e-books dans la bibliothèque du client sans
-                      confirmation automatique de paiement FedaPay.
-                    </p>
-                  </div>
+                  <span className="font-semibold text-text-primary">
+                    {getOrderStatusLabel(nextStatus)}
+                  </span>
                 </div>
 
-                <label className="flex cursor-pointer items-start gap-sm text-label-sm text-text-primary">
-                  <input
-                    type="checkbox"
-                    checked={exceptionalConfirmed}
-                    disabled={submitting}
-                    onChange={(event) =>
-                      setExceptionalConfirmed(event.target.checked)
-                    }
-                    className="mt-1 h-4 w-4 accent-[#c13f4e]"
-                  />
-                  <span>
-                    Je confirme qu’il s’agit d’un cas exceptionnel et que le
-                    règlement du client a été vérifié.
-                  </span>
-                </label>
-              </div>
-            )}
+                {confirmation.tone === "danger" ? (
+                  <div
+                    className="flex flex-col gap-md rounded-corner-lg border border-danger/30 bg-state-error-bg p-lg"
+                    role="alert"
+                  >
+                    <div className="flex items-start gap-sm text-danger">
+                      <AlertTriangle
+                        className="mt-0.5 h-5 w-5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <p className="text-label-sm font-medium leading-relaxed text-text-primary">
+                        {confirmation.message}
+                      </p>
+                    </div>
 
-            {revokesAccess && (
-              <div
-                className="flex items-start gap-sm rounded-corner-lg border border-amber-300 bg-amber-50 p-lg text-label-sm text-amber-950"
-                role="alert"
-              >
-                <ShieldAlert
-                  className="mt-0.5 h-5 w-5 shrink-0 text-amber-700"
-                  aria-hidden="true"
-                />
-                <p>
-                  Le client perdra immédiatement l’accès à ses livres numériques
-                  liés à cette commande.
-                </p>
+                    <label className="flex cursor-pointer items-start gap-sm text-label-sm text-text-primary">
+                      <input
+                        type="checkbox"
+                        checked={exceptionalConfirmed}
+                        disabled={submitting}
+                        onChange={(event) =>
+                          setExceptionalConfirmed(event.target.checked)
+                        }
+                        className="mt-1 h-4 w-4 accent-[#c13f4e]"
+                      />
+                      <span>
+                        Je confirme qu’un paiement a été reçu autrement et je
+                        souhaite passer cette commande en « Payée ».
+                      </span>
+                    </label>
+                  </div>
+                ) : confirmation.tone === "warning" ? (
+                  <div
+                    className="flex items-start gap-sm rounded-corner-lg border border-amber-300 bg-amber-50 p-lg text-label-sm text-amber-950"
+                    role="alert"
+                  >
+                    <ShieldAlert
+                      className="mt-0.5 h-5 w-5 shrink-0 text-amber-700"
+                      aria-hidden="true"
+                    />
+                    <p className="font-medium leading-relaxed">
+                      {confirmation.message}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-sm rounded-corner-lg border border-border-secondary bg-surface-secondary-bg p-lg text-label-sm text-text-secondary">
+                    <Info
+                      className="mt-0.5 h-4 w-4 shrink-0 text-brand-primary"
+                      aria-hidden="true"
+                    />
+                    <p className="font-medium text-text-primary">
+                      {confirmation.message}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -260,7 +389,7 @@ export function AdminOrderStatusModal({
               type="submit"
               disabled={!canSubmit}
               className={`inline-flex w-full cursor-pointer items-center justify-center gap-sm rounded-corner-md px-xl py-md text-label-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto ${
-                needsExceptionalCheck || revokesAccess
+                confirmation.tone === "danger" || confirmation.tone === "warning"
                   ? "bg-danger"
                   : "bg-brand-primary"
               }`}
@@ -271,7 +400,7 @@ export function AdminOrderStatusModal({
               <span>
                 {needsExceptionalCheck
                   ? "Confirmer en Payée"
-                  : "Enregistrer le statut"}
+                  : "Confirmer le changement"}
               </span>
             </button>
           </div>

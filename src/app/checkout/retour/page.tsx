@@ -14,7 +14,7 @@ import {
   XCircle,
 } from "lucide-react"
 import { confirmPaymentApi, type ConfirmPaymentResponse } from "@/features/checkout/checkout.api"
-import { saveCart } from "@/features/cart"
+import { clearAllCartStorage, clearCartApi } from "@/features/cart"
 import { Wordmark } from "@/components/brand/Wordmark"
 
 type VerificationState =
@@ -75,7 +75,8 @@ function CheckoutRetourContent() {
         setState("success")
 
         // RÈGLE ABSOLUE : Vidage du panier EXCLUSIVEMENT quand la commande est payée
-        saveCart([])
+        clearAllCartStorage()
+        void clearCartApi()
 
         try {
           localStorage.setItem("ybook-library-refresh-needed", "true")

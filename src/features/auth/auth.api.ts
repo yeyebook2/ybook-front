@@ -37,6 +37,10 @@ type BackendAuthPayload = {
 }
 
 import { apiClient, executeSessionRefresh, setOnSessionExpired } from "@/lib/api-client"
+import {
+  clearAllCartStorage,
+  clearAllUserCarts,
+} from "@/features/cart/cart.storage"
 
 function requireApiBaseUrl(): string {
   if (!API_BASE_URL) throw new Error("L’URL de l’API n’est pas configurée.")
@@ -131,22 +135,66 @@ export function saveCachedUser(user: AuthUser | null): void {
   } catch {}
 }
 
+const READING_PROGRESS_PREFIX = "yeyebook-reading-progress-"
+const LIBRARY_REFRESH_KEY = "ybook-library-refresh-needed"
+const LIBRARY_VIEW_MODE_KEY = "yeyebook-library-view-mode"
+const TX_VERIFIED_PREFIX = "ybook_tx_verified_"
+
 /**
- * Supprime les données d'authentification mises en cache côté navigateur
- * afin qu'aucune session ni numéro de téléphone ne subsiste après déconnexion.
+ * Supprime les données d'authentification et tous les caches locaux liés au compte
+ * (profil, téléphone, panier local, progression de lecture, bibliothèque, reçus de session)
+ * afin qu'aucune trace du compte ne subsiste après déconnexion sur un appareil partagé.
  */
-export function clearLocalAuthCache(): void {
+export function clearLocalAuthCache(
+  options: { preserveGuestCart?: boolean } = {},
+): void {
   inFlightCurrentUserPromise = null
   saveCachedUser(null)
-  if (typeof window === "undefined") return
-  try {
-    localStorage.removeItem(USER_PHONE_STORAGE_KEY)
-  } catch {}
+  if (options.preserveGuestCart) {
+    clearAllUserCarts()
+  } else {
+    clearAllCartStorage()
+  }
+
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.removeItem(USER_PHONE_STORAGE_KEY)
+      localStorage.removeItem(LIBRARY_REFRESH_KEY)
+      localStorage.removeItem(LIBRARY_VIEW_MODE_KEY)
+
+      const progressKeys: string[] = []
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i)
+        if (key && key.startsWith(READING_PROGRESS_PREFIX)) {
+          progressKeys.push(key)
+        }
+      }
+      for (const key of progressKeys) {
+        localStorage.removeItem(key)
+      }
+    } catch {}
+  }
+
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      const txKeys: string[] = []
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const key = sessionStorage.key(i)
+        if (key && key.startsWith(TX_VERIFIED_PREFIX)) {
+          txKeys.push(key)
+        }
+      }
+      for (const key of txKeys) {
+        sessionStorage.removeItem(key)
+      }
+    } catch {}
+  }
 }
 
 if (typeof window !== "undefined") {
   setOnSessionExpired(() => {
-    clearLocalAuthCache()
+    const hadAuthenticatedSession = Boolean(getCachedUser())
+    clearLocalAuthCache({ preserveGuestCart: !hadAuthenticatedSession })
     try {
       window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT))
     } catch {}

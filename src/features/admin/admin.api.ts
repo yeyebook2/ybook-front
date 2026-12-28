@@ -1,4 +1,5 @@
 import {
+  ApiError,
   handleNetworkOrFetchError,
   parseApiError,
 } from "@/lib/api-errors"
@@ -7,6 +8,8 @@ import type {
   AdminBook,
   AdminBookInput,
   AdminOrder,
+  AdminOrderManualChange,
+  AdminOrderStatus,
   AdminReview,
   AdminStats,
   UploadCoverResponse,
@@ -147,17 +150,46 @@ export async function getAdminOrdersApi(params?: {
   }
 }
 
+export const ORDER_STATUS_UNCHANGED_MESSAGE = "La commande a déjà ce statut."
+
+export type UpdateOrderStatusResponse = {
+  success?: boolean
+  message?: string
+  status?: AdminOrderStatus
+  manual_change?: AdminOrderManualChange | null
+  order?: {
+    id?: string
+    status?: AdminOrderStatus
+    manual_change?: AdminOrderManualChange | null
+  }
+}
+
 export async function updateOrderStatusApi(
   orderId: string,
-  status: "paid" | "pending" | "cancelled" | "refunded",
-): Promise<{ success: boolean }> {
-  return request<{ success: boolean; message: string }>(
-    `/orders/${encodeURIComponent(orderId)}/status`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ status }),
-    },
-  )
+  status: AdminOrderStatus,
+): Promise<UpdateOrderStatusResponse> {
+  try {
+    return await request<UpdateOrderStatusResponse>(
+      `/orders/${encodeURIComponent(orderId)}/status`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      },
+    )
+  } catch (err: unknown) {
+    if (
+      err instanceof ApiError &&
+      (err.code === "STATUS_UNCHANGED" ||
+        (err.status === 400 && err.message.trim() === "STATUS_UNCHANGED"))
+    ) {
+      throw new ApiError(ORDER_STATUS_UNCHANGED_MESSAGE, {
+        code: "STATUS_UNCHANGED",
+        status: 400,
+        details: err.details,
+      })
+    }
+    throw err
+  }
 }
 
 export async function uploadCoverApi(file: File): Promise<UploadCoverResponse> {

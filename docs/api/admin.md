@@ -450,9 +450,18 @@ Content-Type: application/json
   "success": true,
   "order_id": "ord-7842-9912",
   "status": "refunded",
+  "manual_change": {
+    "by": "Issa Dowou",
+    "at": "2026-12-25T10:42:00Z",
+    "from": "paid",
+    "to": "refunded"
+  },
   "message": "Statut de la commande mis à jour."
 }
 ```
+- Chaque commande de `GET /api/v1/admin/orders` et la réponse de `PATCH /api/v1/admin/orders/{id}/status` incluent `manual_change` (`null` si la commande n'a jamais été modifiée manuellement).
+- Le frontend affiche sous le statut : `Modifié par [by] le [date en heure de Lomé (Africa/Lome)]`.
+- Si l'API renvoie `400` avec le code `STATUS_UNCHANGED`, le frontend affiche « La commande a déjà ce statut. ».
 
 ---
 
