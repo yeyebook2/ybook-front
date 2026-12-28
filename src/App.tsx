@@ -564,8 +564,14 @@ export default function App({
                 toPush.map((item) => addCartItemApi(item.bookId)),
               )
               if (sessionUserRef.current?.id !== userId) return
+              const refreshedCart = await getCartApi()
+              if (sessionUserRef.current?.id !== userId) return
+              finalItems = refreshedCart.supported
+                ? refreshedCart.items
+                : mergeUniqueCartItems(apiCart.items, guestItems)
+            } else {
+              finalItems = apiCart.items
             }
-            finalItems = mergeUniqueCartItems(apiCart.items, guestItems)
             clearGuestCart()
           }
           setCartItems(finalItems)

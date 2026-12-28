@@ -6,7 +6,7 @@
 GET    /api/v1/cart
 POST   /api/v1/cart/items
 DELETE /api/v1/cart/items/{book_id}
-DELETE /api/v1/cart/clear
+DELETE /api/v1/cart
 ```
 
 ## Comportement invité vs compte connecté

@@ -21,6 +21,7 @@ type RawCartItem = {
     author?: string | { name?: string }
     author_name?: string
     price?: number | string
+    price_fcfa?: number | string
     cover?: string
     cover_url?: string
     slug?: string
@@ -57,7 +58,8 @@ function normalizeCartItem(raw: RawCartItem): CartItem | null {
   const bookId = String(rawBookId).trim()
   if (!bookId) return null
 
-  const rawPrice = raw.book?.price ?? raw.price ?? raw.unit_price
+  const rawPrice =
+    raw.book?.price ?? raw.book?.price_fcfa ?? raw.price ?? raw.unit_price
   const parsedPrice =
     rawPrice !== undefined && rawPrice !== null ? Number(rawPrice) : undefined
 
@@ -154,7 +156,7 @@ export async function removeCartItemApi(bookId: string): Promise<boolean> {
 
 export async function clearCartApi(): Promise<boolean> {
   try {
-    await apiClient<unknown>("/cart/clear", {
+    await apiClient<unknown>("/cart", {
       method: "DELETE",
       fallbackErrorMessage: "Impossible de vider votre panier.",
     })

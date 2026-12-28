@@ -221,6 +221,20 @@ describe("SÉCURITÉ & ISOLATION : Panier invité vs compte, déconnexion sur ap
       expect.objectContaining({ method: "GET", credentials: "include" }),
     )
 
+    // Vérifier que clearCartApi appelle bien DELETE /api/v1/cart (et non /cart/clear)
+    const clearFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({ items: [] }),
+    } as unknown as Response)
+    globalThis.fetch = clearFetch
+    expect(await clearCartApi()).toBe(true)
+    expect(clearFetch).toHaveBeenCalledWith(
+      "https://api.yeyebook.africa/api/v1/cart",
+      expect.objectContaining({ method: "DELETE", credentials: "include" }),
+    )
+
     // Cas 2 : API panier pas encore déployée (404)
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: false,
