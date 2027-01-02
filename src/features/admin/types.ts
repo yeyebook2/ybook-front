@@ -35,10 +35,38 @@ export type AdminStats = {
   top_books: TopBook[]
 }
 
+export type AdminCategory = {
+  id: string
+  name: string
+  slug: string
+  description?: string | null
+  books_count: number
+}
+
+export type CreateAdminCategoryPayload = {
+  name: string
+  description?: string | null
+}
+
+export type CreateAdminCategoryResponse = {
+  success?: boolean
+  message?: string
+  category?: AdminCategory
+}
+
+export type ToggleBookPublishResponse = {
+  success?: boolean
+  status?: "published" | "draft" | "archived"
+  published?: boolean
+  message?: string
+  book?: AdminBook
+}
+
 export type AdminBook = {
   id: string
   slug?: string
   title: string
+  subtitle?: string
   author: string
   category: string
   price: number
@@ -70,6 +98,7 @@ export type AdminReview = {
 
 export type AdminBookInput = {
   title: string
+  subtitle?: string
   author: string
   category: string
   price: number

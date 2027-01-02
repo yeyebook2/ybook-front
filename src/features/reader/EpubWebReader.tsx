@@ -16,13 +16,18 @@ import {
   AlertCircle,
   ShieldAlert,
   FileQuestion,
-  Lock,
+  Eye,
 } from "lucide-react"
 import { Button } from "@figma/astraui"
 import { getPublicApiBaseUrl } from "@/lib/runtime-env"
 import { createApiHeaders, isNgrokTunnelUrl } from "@/lib/api-headers"
+import { parseApiError } from "@/lib/api-errors"
 import type { Book } from "@/features/catalog/types"
 import type { AuthUser } from "@/features/auth/types"
+import {
+  ADMIN_PREVIEW_EPUB_MISSING_MESSAGE,
+  buildAdminBookPreviewUrl,
+} from "@/features/admin/admin-books.utils"
 import {
   getBookReadingProgress,
   saveBookReadingProgress,
@@ -132,6 +137,7 @@ interface EpubWebReaderProps {
   book: Book
   currentUser: AuthUser | null
   startFromBeginning?: boolean
+  previewMode?: boolean
   onClose: () => void
   onToast?: (message: string, variant?: "default" | "success" | "warning" | "error") => void
 }
@@ -140,6 +146,7 @@ export function EpubWebReader({
   book,
   currentUser,
   startFromBeginning = false,
+  previewMode = false,
   onClose,
   onToast,
 }: EpubWebReaderProps) {
@@ -279,9 +286,11 @@ export function EpubWebReader({
     [applyThemeToDocument],
   )
 
-  // Envoi throttlé de la progression
+  // Envoi throttlé de la progression (désactivé en mode aperçu admin pour éviter un 403)
   const throttledSaveProgress = useCallback(
     (cfi: string, percent: number) => {
+      if (previewMode) return
+
       if (isInitialRelocateRef.current) {
         isInitialRelocateRef.current = false
         return
@@ -305,7 +314,7 @@ export function EpubWebReader({
         void saveBookReadingProgress(book.id, { cfi, percent })
       }
     },
-    [book.id, startFromBeginning],
+    [book.id, startFromBeginning, previewMode],
   )
 
   const [retryTrigger, setRetryTrigger] = useState(0)
@@ -346,14 +355,18 @@ export function EpubWebReader({
       if (is403) {
         return {
           type: "BOOK_NOT_OWNED",
-          message: "Vous ne possédez pas ce livre dans votre bibliothèque.",
+          message: previewMode
+            ? "Accès réservé aux administrateurs."
+            : "Vous ne possédez pas ce livre dans votre bibliothèque.",
         }
       }
 
       if (is404) {
         return {
           type: "EPUB_NOT_AVAILABLE",
-          message: "Le fichier ePub de ce titre est en cours de préparation ou non disponible.",
+          message: previewMode
+            ? ADMIN_PREVIEW_EPUB_MISSING_MESSAGE
+            : "Le fichier ePub de ce titre est en cours de préparation ou non disponible.",
         }
       }
 
@@ -380,7 +393,7 @@ export function EpubWebReader({
       initialSavedPercentRef.current = null
       initialSavedCfiRef.current = null
       lastSavedRef.current = { cfi: "", time: 0 }
-      if (startFromBeginning) {
+      if (startFromBeginning || previewMode) {
         setProgressPercent(0)
       }
 
@@ -389,9 +402,9 @@ export function EpubWebReader({
         const epubModule = await import("epubjs")
         const ePub = (epubModule as any).default || epubModule
 
-        // 1. Récupérer la dernière progression sauvegardée (sauf en mode « Relire »)
+        // 1. Récupérer la dernière progression sauvegardée (jamais en mode « Relire » ni en « Aperçu admin »)
         let savedCfi: string | undefined
-        if (!startFromBeginning) {
+        if (!startFromBeginning && !previewMode) {
           try {
             const progressRes = await getBookReadingProgress(book.id)
             if (progressRes.cfi) {
@@ -406,9 +419,15 @@ export function EpubWebReader({
           } catch {}
         }
 
-        // 2. Tenter la lecture chapitre par chapitre via /files/
-        setLoadingStatus("Connexion aux chapitres du livre...")
-        const filesUrl = `${API_BASE_URL}/api/v1/library/${book.id}/files/`
+        // 2. Lecture chapitre par chapitre via /admin/books/{id}/preview/ (aperçu admin) ou /library/{id}/files/
+        setLoadingStatus(
+          previewMode
+            ? "Ouverture de l'aperçu administrateur..."
+            : "Connexion aux chapitres du livre...",
+        )
+        const filesUrl = previewMode
+          ? buildAdminBookPreviewUrl(API_BASE_URL, book.id)
+          : `${API_BASE_URL}/api/v1/library/${book.id}/files/`
         let loadedViaStream = false
 
         // Obtenir le request par défaut d'epubjs pour envelopper tous les appels
@@ -534,6 +553,55 @@ export function EpubWebReader({
             } catch {}
             bookInstance = null
           }
+
+          // En mode aperçu admin, ne jamais retomber sur /library/{id}/epub (403) :
+          // vérifier le statut exact de l'endpoint preview pour remonter 404 EPUB_NOT_AVAILABLE proprement.
+          if (previewMode) {
+            try {
+              const probeUrl = `${filesUrl}META-INF/container.xml`
+              const probeRes = await fetch(probeUrl, {
+                credentials: "include",
+                headers: createApiHeaders(undefined, { targetUrl: probeUrl }),
+              })
+              if (!probeRes.ok) {
+                let probePayload: unknown = null
+                try {
+                  probePayload = await probeRes.json()
+                } catch {}
+                const apiErr = parseApiError(probePayload, probeRes.status, probeRes.headers)
+                if (probeRes.status === 404 || apiErr.code === "EPUB_NOT_AVAILABLE") {
+                  if (isMounted) {
+                    setErrorType("EPUB_NOT_AVAILABLE")
+                    setErrorMessage(ADMIN_PREVIEW_EPUB_MISSING_MESSAGE)
+                    setLoading(false)
+                  }
+                  return
+                }
+                if (probeRes.status === 403) {
+                  if (isMounted) {
+                    setErrorType("BOOK_NOT_OWNED")
+                    setErrorMessage(apiErr.message || "Accès réservé aux administrateurs.")
+                    setLoading(false)
+                  }
+                  return
+                }
+                if (isMounted) {
+                  setErrorType("GENERIC")
+                  setErrorMessage(apiErr.message || parsed.message)
+                  setLoading(false)
+                }
+                return
+              }
+            } catch {}
+
+            if (isMounted) {
+              setErrorType(parsed.type)
+              setErrorMessage(parsed.message)
+              setLoading(false)
+            }
+            return
+          }
+
           loadedViaStream = false
         }
 
@@ -776,14 +844,16 @@ export function EpubWebReader({
           `
           doc.head?.appendChild(printStyle)
 
-          // Filigrane discret en bas de chaque chapitre (e-mail de l'acheteur)
+          // Filigrane discret en bas de chaque chapitre
           if (doc.body) {
             const buyerEmail = currentUser?.email || "Client YéYéBook"
             const watermark = doc.createElement("div")
             watermark.setAttribute("data-yeyebook-chapter-watermark", "true")
             watermark.style.cssText =
               "margin-top: 48px; padding-top: 14px; border-top: 1px dashed rgba(160, 160, 160, 0.35); text-align: center; font-size: 11px; color: rgba(140, 140, 140, 0.7); user-select: none; -webkit-user-select: none; pointer-events: none; font-family: sans-serif;"
-            watermark.textContent = `Exemplaire numérique sous licence YéYéBook — ${buyerEmail}`
+            watermark.textContent = previewMode
+              ? "Aperçu admin — YéYéBook"
+              : `Exemplaire numérique sous licence YéYéBook — ${buyerEmail}`
             doc.body.appendChild(watermark)
           }
 
@@ -997,7 +1067,7 @@ export function EpubWebReader({
         } catch {}
       }
     }
-  }, [book.id, retryTrigger, startFromBeginning])
+  }, [book.id, retryTrigger, startFromBeginning, previewMode])
 
   // Mise à jour réactive du thème
   useEffect(() => {
@@ -1119,7 +1189,9 @@ export function EpubWebReader({
           {errorType === "BOOK_NOT_OWNED"
             ? "Accès restreint à l'e-book"
             : errorType === "EPUB_NOT_AVAILABLE"
-              ? "Livre numérique en cours de préparation"
+              ? previewMode
+                ? "Aucun fichier ePub disponible"
+                : "Livre numérique en cours de préparation"
               : "Impossible d'ouvrir l'e-book"}
         </h1>
 
@@ -1129,7 +1201,7 @@ export function EpubWebReader({
 
         <div className="flex flex-wrap gap-md justify-center">
           <Button variant="primary" onClick={onClose}>
-            Retour à la bibliothèque
+            {previewMode ? "Retour à l'administration" : "Retour à la bibliothèque"}
           </Button>
           {errorType === "GENERIC" && (
             <Button
@@ -1159,9 +1231,9 @@ export function EpubWebReader({
         dangerouslySetInnerHTML={{
           __html: `
             @media print { body, html { display: none !important; } }
-            #viewer { width: 100% !important; height: calc(100dvh - 156px) !important; min-height: 420px; position: relative; background-color: ${themeColors.bg} !important; }
+            #viewer { width: 100% !important; height: calc(100dvh - ${previewMode ? "190px" : "156px"}) !important; min-height: 380px; position: relative; background-color: ${themeColors.bg} !important; }
             @media (min-width: 640px) {
-              #viewer { height: 78vh !important; }
+              #viewer { height: ${previewMode ? "74vh" : "78vh"} !important; }
             }
             #viewer iframe { width: 100% !important; height: 100% !important; border: none !important; background-color: ${themeColors.bg} !important; }
           `,
@@ -1170,13 +1242,31 @@ export function EpubWebReader({
 
       {/* Barre supérieure du lecteur */}
       <header className="sticky top-0 z-40 bg-[#1a0f0c] text-white select-none">
+        {previewMode && (
+          <div
+            role="status"
+            className="bg-[#471423] border-b border-brand-primary/40 px-md sm:px-lg py-xs"
+          >
+            <div className="max-w-[1280px] mx-auto flex flex-wrap items-center justify-center gap-x-sm gap-y-0.5 text-center text-xs sm:text-video-title">
+              <span className="inline-flex items-center gap-1 rounded-corner-full bg-brand-primary px-sm py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                <Eye className="w-3 h-3" aria-hidden="true" />
+                Aperçu admin
+              </span>
+              <span className="text-white/85">
+                Prévisualisation du livre — invisible du catalogue public, progression non enregistrée.
+              </span>
+            </div>
+          </div>
+        )}
         <div className="max-w-[1280px] mx-auto px-md sm:px-lg md:px-2xl h-[60px] flex items-center gap-sm sm:gap-lg">
           <button
             onClick={onClose}
             className="inline-flex shrink-0 items-center gap-xs sm:gap-sm text-label-sm font-medium text-white/85 hover:text-white transition-colors cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className="hidden min-[380px]:inline">Bibliothèque</span>
+            <span className="hidden min-[380px]:inline">
+              {previewMode ? "Admin" : "Bibliothèque"}
+            </span>
           </button>
 
           <div className="min-w-0 flex-1 text-center">
@@ -1217,7 +1307,7 @@ export function EpubWebReader({
 
         {/* Panneau de réglages (Thème, Taille police) */}
         {settingsOpen && (
-          <div className="absolute right-4 top-[64px] w-[300px] max-w-[calc(100vw-32px)] rounded-corner-lg border border-border-secondary bg-surface-bg text-text-primary shadow-2xl p-xl animate-fade z-50">
+          <div className="absolute right-4 top-full mt-1 w-[300px] max-w-[calc(100vw-32px)] rounded-corner-lg border border-border-secondary bg-surface-bg text-text-primary shadow-2xl p-xl animate-fade z-50">
             <p className="text-label-sm font-semibold mb-md">Thème de lecture</p>
             <div className="grid grid-cols-3 gap-sm mb-xl">
               {(
@@ -1366,12 +1456,14 @@ export function EpubWebReader({
             </div>
           </div>
 
-          {/* Filigrane d'authenticité acheteur */}
+          {/* Filigrane d'authenticité acheteur ou aperçu admin */}
           <div
             className="text-center text-[11px] select-none truncate"
             style={{ color: themeColors.sub }}
           >
-            Exemplaire numérique sous licence YéYéBook — {currentUser?.email || "Utilisateur enregistré"}
+            {previewMode
+              ? "Aperçu admin — YéYéBook"
+              : `Exemplaire numérique sous licence YéYéBook — ${currentUser?.email || "Utilisateur enregistré"}`}
           </div>
         </div>
       </footer>

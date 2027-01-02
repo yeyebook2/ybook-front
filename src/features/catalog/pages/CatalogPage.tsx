@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { ChevronLeft, X } from "lucide-react"
 import { Button } from "@figma/astraui"
 
+import { getPublicCategoriesApi } from "../catalog.api"
 import { CATALOG_PAGE_SIZE } from "../catalog.constants"
 import { CatalogFilters } from "../components/CatalogFilters"
 import { CatalogGrid } from "../components/CatalogGrid"
@@ -14,7 +15,7 @@ import {
 } from "../components/CatalogStates"
 import { CatalogToolbar } from "../components/CatalogToolbar"
 import { useCatalog } from "../hooks/useCatalog"
-import type { CatalogBook } from "../types"
+import type { CatalogBook, PublicCategory } from "../types"
 
 type CatalogPageProps = {
   initialCategory?: string
@@ -46,6 +47,30 @@ export function CatalogPage({
     })
   const [gridView, setGridView] = useState(true)
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
+  const [publicCategories, setPublicCategories] = useState<PublicCategory[]>([])
+  const [categoriesLoading, setCategoriesLoading] = useState(true)
+
+  const loadPublicCategories = useCallback(async () => {
+    setCategoriesLoading(true)
+    try {
+      const items = await getPublicCategoriesApi()
+      setPublicCategories(items)
+    } catch (err) {
+      console.warn("[YéYéBook] Impossible de charger les catégories publiques:", err)
+      setPublicCategories([])
+    } finally {
+      setCategoriesLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadPublicCategories()
+  }, [loadPublicCategories])
+
+  const handleReload = () => {
+    reload()
+    void loadPublicCategories()
+  }
 
   useEffect(() => {
     if (error) onError?.(error)
@@ -138,6 +163,8 @@ export function CatalogPage({
           <div className="hidden lg:block">
             <CatalogFilters
               filters={filters}
+              categories={publicCategories}
+              categoriesLoading={categoriesLoading}
               facets={data.facets}
               onChange={handleFilterChange}
               onReset={handleReset}
@@ -157,7 +184,7 @@ export function CatalogPage({
 
             {loading && <CatalogLoadingState count={CATALOG_PAGE_SIZE} />}
             {!loading && error && (
-              <CatalogErrorState message={error} onRetry={reload} />
+              <CatalogErrorState message={error} onRetry={handleReload} />
             )}
             {!loading && !error && data.total === 0 && (
               <CatalogNoResultsState
@@ -227,6 +254,8 @@ export function CatalogPage({
             </div>
             <CatalogFilters
               filters={filters}
+              categories={publicCategories}
+              categoriesLoading={categoriesLoading}
               facets={data.facets}
               onChange={handleFilterChange}
               onReset={handleReset}

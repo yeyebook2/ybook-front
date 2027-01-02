@@ -1,4 +1,6 @@
 export * from "./types"
 export * from "./admin.api"
+export * from "./admin-books.utils"
 export * from "./AdminBookEditor"
+export * from "./AdminBookPublishModal"
 export * from "./AdminOrderStatusModal"

@@ -46,3 +46,28 @@ L’adaptateur accepte également `books`, `cover` ou `cover_url`, `price` ou `p
 ## Erreurs
 
 En cas d’échec, `useCatalog` vide les résultats, affiche l’état d’erreur avec `Réessayer` et transmet le message au toast global. Aucune liste de livres n’est fabriquée localement.
+
+## Catégories publiques
+
+```http
+GET /api/v1/categories
+```
+
+Renvoie uniquement les catégories qui comptent au moins un livre publié (`books_count >= 1`) :
+
+```json
+{
+  "success": true,
+  "items": [
+    {
+      "id": "uuid",
+      "name": "Informatique",
+      "slug": "informatique",
+      "description": null,
+      "books_count": 3
+    }
+  ]
+}
+```
+
+Utilisé pour les filtres du catalogue (`CatalogFilters`) et la section « Catégories populaires » de la page d'accueil. En cas de liste vide ou d'erreur, aucune catégorie codée en dur n'est affichée.

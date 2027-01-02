@@ -1,7 +1,4 @@
-import { handleNetworkOrFetchError, parseApiError } from "@/lib/api-errors"
-import { createApiHeaders } from "@/lib/api-headers"
 import { apiClient } from "@/lib/api-client"
-import { CATALOG_CATEGORIES, CATALOG_LANGUAGES } from "./catalog.constants"
 import { getPublicApiBaseUrl } from "@/lib/runtime-env"
 import type {
   BackendBook,
@@ -10,10 +7,10 @@ import type {
   CatalogFacet,
   CatalogFilters,
   CatalogResponse,
+  PublicCategory,
 } from "./types"
 
 const API_BASE_URL = getPublicApiBaseUrl()
-const API_PREFIX = "/api/v1"
 
 function asNumber(value: unknown, fallback: number): number {
   const parsed = Number(value)
@@ -152,4 +149,20 @@ export async function getCatalog(
     throw new Error("L’URL de l’API n’est pas configurée.")
   }
   return requestCatalog(filters)
+}
+
+export async function getPublicCategoriesApi(): Promise<PublicCategory[]> {
+  if (!API_BASE_URL) {
+    throw new Error("L’URL de l’API n’est pas configurée.")
+  }
+  const data = await apiClient<{
+    success?: boolean
+    items?: PublicCategory[]
+    categories?: PublicCategory[]
+  }>("/categories", {
+    method: "GET",
+    fallbackErrorMessage: "Impossible de charger les catégories du catalogue.",
+  })
+  const items = data?.items ?? data?.categories ?? []
+  return Array.isArray(items) ? items : []
 }

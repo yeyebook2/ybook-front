@@ -22,6 +22,7 @@ export type Book = {
   description: string
   tags?: string[]
   chapters: Chapter[]
+  status?: "published" | "draft" | "archived"
   published?: boolean
   slug?: string
   language?: string
@@ -59,6 +60,7 @@ export type CatalogBook = {
   tags?: string[]
   language?: string
   publishedAt?: string
+  status?: "published" | "draft" | "archived"
   published?: boolean
   file_url?: string
   epub_filename?: string
@@ -97,6 +99,14 @@ export type CatalogFacet = {
   value: string
   label: string
   count: number
+}
+
+export type PublicCategory = {
+  id: string
+  name: string
+  slug: string
+  description?: string | null
+  books_count: number
 }
 
 export type CatalogFacets = {

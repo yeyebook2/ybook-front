@@ -66,7 +66,10 @@ import { useDebounce } from "@/hooks/useDebounce"
 import { createOrderApi, initiatePaymentApi } from "@/features/checkout/checkout.api"
 import {
   AdminBookEditor,
+  AdminBookPublishModal,
   AdminOrderStatusModal,
+  adminBookToEditorBook,
+  buildAdminBookPayload,
   createAdminBookApi,
   deleteAdminBookApi,
   deleteAdminReviewApi,
@@ -76,11 +79,17 @@ import {
   getAdminReviewsApi,
   getAdminStatsApi,
   getOrderItemsAccessSummary,
+  getPublishResultMessage,
+  hasBookEpubFile,
+  isAdminBookPublished,
+  resolveReturnedPublishStatus,
   toggleBookPublishApi,
   updateAdminBookApi,
   updateOrderStatusApi,
   uploadCoverApi,
   uploadEpubApi,
+  type BookSaveMeta,
+  type PublishModalBook,
   type UpdateOrderStatusResponse,
 } from "@/features/admin"
 import type {
@@ -140,11 +149,8 @@ import {
 } from "@/features/cart"
 import type { CartItem } from "@/features/cart"
 import { CatalogPage } from "@/features/catalog/pages/CatalogPage"
-import { getCatalog } from "@/features/catalog/catalog.api"
-import {
-  CATALOG_CATEGORIES,
-  DEFAULT_CATALOG_FILTERS,
-} from "@/features/catalog/catalog.constants"
+import { getCatalog, getPublicCategoriesApi } from "@/features/catalog/catalog.api"
+import { DEFAULT_CATALOG_FILTERS } from "@/features/catalog/catalog.constants"
 import { BookDetailPage } from "@/features/book-details"
 import { getBookDetail } from "@/features/book-details/book-details.api"
 import {
@@ -155,7 +161,12 @@ import {
 import { formatPrice, handleCoverError } from "@/features/catalog/catalog.utils"
 import { BookCard } from "@/features/catalog/components/BookCard"
 import { RatingStars } from "@/features/catalog/components/RatingStars"
-import type { Book, CatalogBook, Chapter } from "@/features/catalog/types"
+import type {
+  Book,
+  CatalogBook,
+  Chapter,
+  PublicCategory,
+} from "@/features/catalog/types"
 import {
   ShoppingBag,
   ChevronLeft,
@@ -328,6 +339,7 @@ export default function App({
     setMobileMenuOpen(false)
   }, [])
   const [books, setBooks] = useState<Book[]>([])
+  const [publicCategories, setPublicCategories] = useState<PublicCategory[]>([])
   const [catalogTotal, setCatalogTotal] = useState<number | null>(null)
   const [libraryStats, setLibraryStats] = useState<LibraryStats | null>(null)
   const [orders, setOrders] = useState<Order[]>([])
@@ -497,42 +509,50 @@ export default function App({
   )
   const cartCount = cartItems.length
 
-  useEffect(() => {
-    let active = true
-    void getCatalog({
-      ...DEFAULT_CATALOG_FILTERS,
-      limit: 20,
-      sortBy: "published_at",
-      sortOrder: "desc",
-    })
-      .then((response) => {
-        if (!active) return
-        setCatalogTotal(response.total)
+  const refreshStorefrontCatalog = useCallback(
+    async (options?: { silent?: boolean }) => {
+      try {
+        const [catalogRes, categoriesRes] = await Promise.all([
+          getCatalog({
+            ...DEFAULT_CATALOG_FILTERS,
+            limit: 20,
+            sortBy: "published_at",
+            sortOrder: "desc",
+          }),
+          getPublicCategoriesApi().catch(() => [] as PublicCategory[]),
+        ])
+        setCatalogTotal(catalogRes.total)
         setBooks(
-          response.items.map((book) => {
+          catalogRes.items.map((book) => {
             const rawBook = book as unknown as { chapters?: Chapter[] }
             return {
               ...book,
-              chapters: (rawBook.chapters && rawBook.chapters.length > 0) ? rawBook.chapters : [],
+              chapters:
+                rawBook.chapters && rawBook.chapters.length > 0
+                  ? rawBook.chapters
+                  : [],
             }
           }),
         )
-      })
-      .catch((reason: unknown) => {
-        if (!active) return
-        setBooks([])
-        showToast(
-          reason instanceof Error
-            ? reason.message
-            : "Impossible de charger les livres de l’accueil.",
-          "error",
-        )
-      })
+        setPublicCategories(categoriesRes)
+      } catch (reason: unknown) {
+        if (!options?.silent) {
+          setBooks([])
+          showToast(
+            reason instanceof Error
+              ? reason.message
+              : "Impossible de charger les livres de l’accueil.",
+            "error",
+          )
+        }
+      }
+    },
+    [],
+  )
 
-    return () => {
-      active = false
-    }
-  }, [])
+  useEffect(() => {
+    void refreshStorefrontCatalog()
+  }, [refreshStorefrontCatalog])
 
   const persistCartForUser = useCallback(
     (items: CartItem[], userId?: string | null) => {
@@ -1110,54 +1130,25 @@ export default function App({
     }
   }
 
-  const saveBook = async (book: Book) => {
-    const exists = books.some((b) => b.id === book.id)
-    setBooks((prev) => {
-      const ex = prev.some((b) => b.id === book.id)
-      if (ex) return prev.map((b) => (b.id === book.id ? book : b))
-      return [book, ...prev]
-    })
-    showToast(`« ${book.title} » enregistré`, "success")
-
+  const saveBook = async (book: Book, meta: BookSaveMeta) => {
+    const payload = buildAdminBookPayload(book, meta)
     try {
-      if (exists) {
-        await updateAdminBookApi(book.id, {
-          title: book.title,
-          author: book.author,
-          category: book.category,
-          price: book.price,
-          pages: book.pages,
-          year: book.year,
-          language: book.language?.trim() || undefined,
-          cover: book.cover,
-          file_url: book.file_url,
-          epub_filename: book.epub_filename,
-          description: book.description,
-          status: book.published ? "published" : "draft",
-        })
+      if (meta.isEdit) {
+        await updateAdminBookApi(book.id, payload)
+        showToast(`« ${book.title} » mis à jour`, "success")
       } else {
-        const res = await createAdminBookApi({
-          title: book.title,
-          author: book.author,
-          category: book.category,
-          price: book.price,
-          pages: book.pages,
-          year: book.year,
-          language: book.language?.trim() || undefined,
-          cover: book.cover,
-          file_url: book.file_url,
-          epub_filename: book.epub_filename,
-          description: book.description,
-          status: book.published ? "published" : "draft",
-        })
-        if (res?.book?.id) {
-          setBooks((prev) =>
-            prev.map((b) => (b.id === book.id ? { ...b, id: res.book!.id } : b)),
-          )
-        }
+        await createAdminBookApi(payload)
+        showToast(`« ${book.title} » enregistré`, "success")
       }
+      await refreshStorefrontCatalog({ silent: true })
     } catch (err) {
-      console.warn("[Admin API] Synchronisation sauvegarde livre:", err)
+      showToast(
+        err instanceof Error
+          ? err.message
+          : "Impossible d'enregistrer ce livre.",
+        "error",
+      )
+      throw err
     }
   }
 
@@ -1176,34 +1167,40 @@ export default function App({
         res.message || `« ${book?.title ?? "Titre"} » retiré du catalogue`,
         "success",
       )
+      await refreshStorefrontCatalog({ silent: true })
     } catch (err) {
       console.warn("[Admin API] Synchronisation suppression livre:", err)
-      showToast(`« ${book?.title ?? "Titre"} » retiré du catalogue`, "warning")
+      showToast(
+        err instanceof Error
+          ? err.message
+          : `Impossible de supprimer « ${book?.title ?? "Titre"} ».`,
+        "error",
+      )
     }
   }
 
-  const togglePublish = async (id: string) => {
-    const book = books.find((b) => b.id === id)
-    const nextPublished = !(book?.published !== false)
-    setBooks((prev) =>
-      prev.map((b) =>
-        b.id === id
-          ? {
-              ...b,
-              published: nextPublished,
-            }
-          : b,
-      ),
-    )
-    showToast(
-      `« ${book?.title ?? "Titre"} » ${nextPublished ? "publié" : "passé en brouillon"}`,
-      "default",
-    )
-
+  const togglePublish = async (
+    id: string,
+    targetStatus: "published" | "draft",
+    title?: string,
+  ): Promise<"published" | "draft"> => {
     try {
-      await toggleBookPublishApi(id, nextPublished ? "published" : "draft")
+      const res = await toggleBookPublishApi(id, targetStatus)
+      const returnedStatus = resolveReturnedPublishStatus(res, targetStatus)
+      showToast(
+        getPublishResultMessage(title ?? "Titre", returnedStatus),
+        returnedStatus === "published" ? "success" : "default",
+      )
+      await refreshStorefrontCatalog({ silent: true })
+      return returnedStatus
     } catch (err) {
-      console.warn("[Admin API] Synchronisation statut publication:", err)
+      showToast(
+        err instanceof Error
+          ? err.message
+          : "Impossible de modifier le statut de ce livre.",
+        "error",
+      )
+      throw err
     }
   }
 
@@ -1725,10 +1722,12 @@ export default function App({
         <AdminView
           books={books}
           orders={orders}
+          currentUser={sessionUser}
           onSaveBook={saveBook}
           onDeleteBook={deleteBook}
           onTogglePublish={togglePublish}
           onSetOrderStatus={setOrderStatus}
+          onToast={showToast}
           onExit={() => go("home")}
         />
         {toast && (
@@ -2382,68 +2381,70 @@ export default function App({
             )}
 
             {}
-            <section
-              className="flex flex-col gap-xl"
-              aria-labelledby="cats-title"
-            >
-              <h2
-                id="cats-title"
-                className="font-serif text-title font-semibold text-text-primary"
+            {publicCategories.length > 0 && (
+              <section
+                className="flex flex-col gap-xl"
+                aria-labelledby="cats-title"
               >
-                Catégories populaires
-              </h2>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-lg">
-                {CATALOG_CATEGORIES.map(({ value: cat }) => {
-                  const count = visibleBooks.filter(
-                    (b) => b.category === cat,
-                  ).length
-                  const tiles: Record<string, {
-                    chip: string
-                    icon: ReactNode
-                  }> = {
-                    Roman: {
-                      chip: "bg-brand-tertiary text-brand-primary",
-                      icon: <BookOpen className="w-6 h-6" aria-hidden="true" />,
-                    },
-                    Histoire: {
-                      chip: "bg-accent-tertiary text-accent",
-                      icon: <Landmark className="w-6 h-6" aria-hidden="true" />,
-                    },
-                    Poésie: {
-                      chip: "bg-brand-tertiary text-brand-primary",
-                      icon: <Feather className="w-6 h-6" aria-hidden="true" />,
-                    },
-                    Contes: {
-                      chip: "bg-accent-tertiary text-accent",
-                      icon: <Sparkles className="w-6 h-6" aria-hidden="true" />,
-                    },
-                  }
-                  const tile = tiles[cat] ?? {
-                    chip: "bg-brand-tertiary text-brand-primary",
-                    icon: <BookText className="w-6 h-6" aria-hidden="true" />,
-                  }
-                  return (
-                    <button
-                      key={cat}
-                      onClick={() => openCatalog(cat)}
-                      className="group bg-surface-bg border border-border-secondary rounded-corner-lg p-xl text-left hover:border-brand-primary hover:shadow-sm hover:-translate-y-0.5 transition-all cursor-pointer"
-                    >
-                      <div
-                        className={`inline-flex items-center justify-center w-11 h-11 rounded-corner-md mb-lg ${tile.chip}`}
+                <h2
+                  id="cats-title"
+                  className="font-serif text-title font-semibold text-text-primary"
+                >
+                  Catégories populaires
+                </h2>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-lg">
+                  {publicCategories.map((cat, idx) => {
+                    const tiles: Record<string, {
+                      chip: string
+                      icon: ReactNode
+                    }> = {
+                      roman: {
+                        chip: "bg-brand-tertiary text-brand-primary",
+                        icon: <BookOpen className="w-6 h-6" aria-hidden="true" />,
+                      },
+                      histoire: {
+                        chip: "bg-accent-tertiary text-accent",
+                        icon: <Landmark className="w-6 h-6" aria-hidden="true" />,
+                      },
+                      "poésie": {
+                        chip: "bg-brand-tertiary text-brand-primary",
+                        icon: <Feather className="w-6 h-6" aria-hidden="true" />,
+                      },
+                      contes: {
+                        chip: "bg-accent-tertiary text-accent",
+                        icon: <Sparkles className="w-6 h-6" aria-hidden="true" />,
+                      },
+                    }
+                    const tile = tiles[cat.name.trim().toLowerCase()] ?? {
+                      chip:
+                        idx % 2 === 0
+                          ? "bg-brand-tertiary text-brand-primary"
+                          : "bg-accent-tertiary text-accent",
+                      icon: <BookText className="w-6 h-6" aria-hidden="true" />,
+                    }
+                    return (
+                      <button
+                        key={cat.id || cat.name}
+                        onClick={() => openCatalog(cat.name)}
+                        className="group bg-surface-bg border border-border-secondary rounded-corner-lg p-xl text-left hover:border-brand-primary hover:shadow-sm hover:-translate-y-0.5 transition-all cursor-pointer"
                       >
-                        {tile.icon}
-                      </div>
-                      <div className="font-semibold text-text-primary">
-                        {cat}
-                      </div>
-                      <div className="text-label-sm text-text-secondary">
-                        {pluriel(count, "titre")}
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-            </section>
+                        <div
+                          className={`inline-flex items-center justify-center w-11 h-11 rounded-corner-md mb-lg ${tile.chip}`}
+                        >
+                          {tile.icon}
+                        </div>
+                        <div className="font-semibold text-text-primary">
+                          {cat.name}
+                        </div>
+                        <div className="text-label-sm text-text-secondary">
+                          {pluriel(cat.books_count, "titre")}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </section>
+            )}
 
             {}
             <section
@@ -3891,26 +3892,37 @@ function StatusPill({ status }: { status: OrderStatus }) {
 function AdminView({
   books,
   orders,
+  currentUser,
   onSaveBook,
   onDeleteBook,
   onTogglePublish,
   onSetOrderStatus,
+  onToast,
   onExit,
 }: {
   books: Book[]
   orders: Order[]
-  onSaveBook: (book: Book) => void
-  onDeleteBook: (id: string) => void
-  onTogglePublish: (id: string) => void
+  currentUser: AuthUser | null
+  onSaveBook: (book: Book, meta: BookSaveMeta) => Promise<void>
+  onDeleteBook: (id: string) => Promise<void> | void
+  onTogglePublish: (
+    id: string,
+    targetStatus: "published" | "draft",
+    title?: string,
+  ) => Promise<"published" | "draft">
   onSetOrderStatus: (
     id: string,
     status: OrderStatus,
   ) => Promise<UpdateOrderStatusResponse | void> | void
+  onToast: (message: string, variant?: ToastVariant) => void
   onExit: () => void
 }) {
   const [tab, setTab] = useState<AdminTab>("dashboard")
   const [editing, setEditing] = useState<Book | null>(null)
   const [creating, setCreating] = useState(false)
+  const [lastSelectedCategory, setLastSelectedCategory] = useState<string>("")
+  const [publishModalBook, setPublishModalBook] = useState<PublishModalBook | null>(null)
+  const [previewBook, setPreviewBook] = useState<Book | null>(null)
   const [catalogQuery, setCatalogQuery] = useState("")
   const [orderFilter, setOrderFilter] = useState<"all" | OrderStatus>("all")
   const [orderSearch, setOrderSearch] = useState("")
@@ -3934,6 +3946,7 @@ function AdminView({
   // Gestion des livres de l'admin (Point 15)
   const [catalogStatusFilter, setCatalogStatusFilter] = useState<"all" | "published" | "draft" | "archived">("all")
   const [adminBooks, setAdminBooks] = useState<AdminBook[]>([])
+  const [adminBooksLoaded, setAdminBooksLoaded] = useState(false)
   const [adminBooksLoading, setAdminBooksLoading] = useState(false)
 
   // Gestion des avis pour modération (Point 16)
@@ -4021,8 +4034,9 @@ function AdminView({
         search: search.trim() || undefined,
         limit: 100,
       })
-      if (data && data.items) {
+      if (data && Array.isArray(data.items)) {
         setAdminBooks(data.items)
+        setAdminBooksLoaded(true)
       }
     } catch (err) {
       console.warn("[YéYéBook Admin] Erreur chargement livres admin:", err)
@@ -4113,15 +4127,38 @@ function AdminView({
     }
   }
 
+  const handleConfirmedPublishToggle = async (
+    bookId: string,
+    targetStatus: "published" | "draft",
+    title: string,
+  ) => {
+    const returnedStatus = await onTogglePublish(bookId, targetStatus, title)
+    setAdminBooks((prev) =>
+      prev.map((b) =>
+        b.id === bookId
+          ? {
+              ...b,
+              status: returnedStatus,
+              published: returnedStatus === "published",
+            }
+          : b,
+      ),
+    )
+    await Promise.all([
+      fetchAdminBooks(catalogStatusFilter, catalogQuery),
+      refreshStatsAndOrders(),
+    ])
+  }
+
   const currentOrders = apiOrders.length > 0 ? apiOrders : orders
 
   const catalogBooks = useMemo(() => {
-    const source: Array<AdminBook | Book> = adminBooks.length > 0 ? adminBooks : books
+    const source: Array<AdminBook | Book> = adminBooksLoaded ? adminBooks : books
     const q = catalogQuery.trim().toLowerCase()
     return source.filter((b) => {
-      const isPub = (b as any).status === "published" || b.published !== false
-      const isDraft = (b as any).status === "draft" || b.published === false
-      const isArchived = (b as any).status === "archived"
+      const isArchived = b.status === "archived"
+      const isPub = !isArchived && isAdminBookPublished(b)
+      const isDraft = !isArchived && !isPub
       if (catalogStatusFilter === "published" && !isPub) return false
       if (catalogStatusFilter === "draft" && !isDraft) return false
       if (catalogStatusFilter === "archived" && !isArchived) return false
@@ -4131,7 +4168,7 @@ function AdminView({
         Boolean(b.author && b.author.toLowerCase().includes(q))
       )
     })
-  }, [adminBooks, books, catalogStatusFilter, catalogQuery])
+  }, [adminBooks, adminBooksLoaded, books, catalogStatusFilter, catalogQuery])
 
   const visibleOrders = useMemo(() => {
     if (apiOrders.length > 0) return apiOrders
@@ -4517,6 +4554,18 @@ function AdminView({
     },
   ]
 
+  if (previewBook) {
+    return (
+      <EpubWebReader
+        book={previewBook}
+        currentUser={currentUser}
+        previewMode={true}
+        onClose={() => setPreviewBook(null)}
+        onToast={onToast}
+      />
+    )
+  }
+
   return (
     <div className="min-h-screen bg-surface-secondary-bg lg:grid lg:grid-cols-[264px_1fr]">
       {/* Sidebar */}
@@ -4615,18 +4664,27 @@ function AdminView({
       <div className="flex flex-col min-h-screen min-w-0">
         {tab === "create-book" ? (
           <AdminBookEditor
+            key={editing ? editing.id : "new-book"}
             book={editing}
-            existingBooks={books}
+            existingBooks={
+              adminBooksLoaded ? adminBooks.map(adminBookToEditorBook) : books
+            }
+            defaultCategory={lastSelectedCategory}
+            onCategoryUsed={setLastSelectedCategory}
             onClose={() => {
               setEditing(null)
               setCreating(false)
               setTab("catalog")
             }}
-            onSave={(b) => {
-              onSaveBook(b)
+            onSave={async (b, meta) => {
+              await onSaveBook(b, meta)
               setEditing(null)
               setCreating(false)
               setTab("catalog")
+              await Promise.all([
+                fetchAdminBooks(catalogStatusFilter, catalogQuery),
+                refreshStatsAndOrders(),
+              ])
             }}
           />
         ) : (
@@ -5203,9 +5261,9 @@ function AdminView({
                     </thead>
                     <tbody>
                       {catalogBooks.map((book) => {
-                        const published = book.published !== false
-                        const isArchived = (book as any).status === "archived"
-                        const hasEpub = Boolean((book as any).has_file || (book as any).epub_filename || (book as any).file_url)
+                        const isArchived = book.status === "archived"
+                        const published = !isArchived && isAdminBookPublished(book)
+                        const hasEpub = hasBookEpubFile(book)
                         const langCode = book.language?.trim()
                         const langLabel = langCode
                           ? (LANGUES_MAP[langCode.toLowerCase()] ?? langCode.toUpperCase())
@@ -5268,21 +5326,20 @@ function AdminView({
                                 </span>
                               ) : (
                                 <button
-                                  onClick={() => {
-                                    const willPublish = !published
-                                    if (willPublish && !hasEpub) {
-                                      if (!window.confirm("Attention : ce livre n'a pas encore de fichier ePub lisible. Les clients pourront l'acheter mais ne pourront pas le lire tant qu'un fichier n'est pas envoyé. Voulez-vous quand même le publier ?")) {
-                                        return
-                                      }
-                                    }
-                                    void onTogglePublish(book.id)
-                                    void fetchAdminBooks(catalogStatusFilter, catalogQuery)
-                                  }}
+                                  type="button"
+                                  onClick={() =>
+                                    setPublishModalBook({
+                                      id: book.id,
+                                      title: book.title,
+                                      status: book.status,
+                                      published,
+                                    })
+                                  }
                                   aria-pressed={published}
                                   className="inline-flex items-center gap-xs text-video-title font-semibold cursor-pointer group"
                                   aria-label={
                                     published
-                                      ? `Dépublier « ${book.title} »`
+                                      ? `Retirer « ${book.title} » du catalogue`
                                       : `Publier « ${book.title} »`
                                   }
                                 >
@@ -5309,28 +5366,29 @@ function AdminView({
                             <td className="px-xl py-md">
                               <div className="flex items-center justify-end gap-xs">
                                 <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewBook(adminBookToEditorBook(book))
+                                  }
+                                  aria-label={`Aperçu de « ${book.title} »`}
+                                  title="Aperçu dans le lecteur"
+                                  className="inline-flex items-center gap-1 px-sm h-8 rounded-corner-md text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-brand-primary transition-colors cursor-pointer"
+                                >
+                                  <BookOpen
+                                    className="w-4 h-4 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="hidden xl:inline">Aperçu</span>
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => {
-                                    const fullBook: Book =
-                                      books.find((b) => b.id === book.id) ?? {
-                                        id: book.id,
-                                        title: book.title,
-                                        author: book.author,
-                                        category: book.category,
-                                        price: book.price,
-                                        pages: book.pages ?? 0,
-                                        year: book.year ?? 2026,
-                                        rating: book.rating ?? 0,
-                                        reviews: book.reviews ?? 0,
-                                        cover: book.cover,
-                                        description: book.description ?? "",
-                                        published: book.published !== false,
-                                        chapters: [],
-                                      }
-                                    setEditing(fullBook)
+                                    setEditing(adminBookToEditorBook(book))
                                     setCreating(false)
                                     setTab("create-book")
                                   }}
                                   aria-label={`Modifier « ${book.title} »`}
+                                  title="Modifier le livre"
                                   className="inline-flex items-center justify-center w-8 h-8 rounded-corner-md text-text-secondary hover:bg-surface-hover hover:text-brand-primary transition-colors cursor-pointer"
                                 >
                                   <Pencil
@@ -5339,6 +5397,7 @@ function AdminView({
                                   />
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={async () => {
                                     if (
                                       window.confirm(
@@ -5350,6 +5409,7 @@ function AdminView({
                                     }
                                   }}
                                   aria-label={`Supprimer « ${book.title} »`}
+                                  title="Supprimer le livre"
                                   className="inline-flex items-center justify-center w-8 h-8 rounded-corner-md text-text-secondary hover:bg-[#c13f4e]/10 hover:text-danger transition-colors cursor-pointer"
                                 >
                                   <Trash2
@@ -5718,6 +5778,11 @@ function AdminView({
         </main>
       </>
     )}
+    <AdminBookPublishModal
+      book={publishModalBook}
+      onClose={() => setPublishModalBook(null)}
+      onConfirm={handleConfirmedPublishToggle}
+    />
     <AdminOrderStatusModal
       order={statusModalOrder}
       onClose={() => setStatusModalOrder(null)}

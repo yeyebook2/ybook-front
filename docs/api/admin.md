@@ -523,3 +523,78 @@ L'accès est réservé exclusivement aux acheteurs ayant réglé leur commande (
   Déclenché de manière throttlée (au plus toutes les 3 secondes) sur l'événement `rendition.on("relocated")`.
 - **Affichage dans la bibliothèque** : L'endpoint `GET /api/v1/library` renvoie également `progress_percent` pour afficher le pourcentage d'avancement directement sur les fiches de livres de l'acheteur.
 
+---
+
+## 7. Catégories d'administration (`/api/v1/admin/categories`)
+
+### 7.1 Lister les catégories : `GET /api/v1/admin/categories`
+
+```http
+GET /api/v1/admin/categories
+```
+
+Réponse (200 OK) :
+```json
+{
+  "success": true,
+  "items": [
+    {
+      "id": "uuid",
+      "name": "Informatique",
+      "slug": "informatique",
+      "description": "Développement, réseaux et outils numériques",
+      "books_count": 4
+    }
+  ]
+}
+```
+Utilisé pour remplir dynamiquement la liste déroulante du formulaire « Ajouter / Modifier un livre » (`AdminBookEditor`).
+
+### 7.2 Créer une catégorie : `POST /api/v1/admin/categories`
+
+```http
+POST /api/v1/admin/categories
+Content-Type: application/json
+```
+
+```json
+{
+  "name": "Business",
+  "description": "Entrepreneuriat et finance"
+}
+```
+*(La description est facultative.)*
+
+- **`201 Created`** : renvoie `{ "category": { "id", "name", "slug", "description", "books_count" } }`. Le frontend l'ajoute à la liste déroulante et la sélectionne immédiatement.
+- **`409 Conflict` (`CATEGORY_EXISTS`)** : déduplication insensible à la casse, aux accents et au `s` final. Le frontend affiche le message renvoyé et sélectionne automatiquement la catégorie existante correspondante.
+
+---
+
+## 8. Publication, édition et aperçu admin des livres
+
+### 8.1 Confirmation de publication / dépublication : `PATCH /api/v1/admin/books/{book_id}/status`
+
+- Envoie `{"status": "published"}` pour un brouillon et `{"status": "draft"}` pour un livre publié, après confirmation explicite :
+  - Brouillon → Publié : *« Publier ce livre ? Il sera visible et achetable par tous. »*
+  - Publié → Brouillon : *« Retirer ce livre du catalogue ? »*
+- Le retour utilisateur suit strictement le `status` renvoyé par la réponse API.
+- **Erreurs `409 Conflict`** : `EPUB_REQUIRED` ou `COVER_REQUIRED` — le frontend affiche le `message` de la réponse API sans modifier l'état du badge.
+
+### 8.2 Conservation de l'ePub en édition : `PUT /api/v1/admin/books/{book_id}`
+
+- L'éditeur s'appuie sur `has_file: true` (ainsi que `epub_filename` et `file_url`) pour considérer le fichier ePub comme présent.
+- Affiche *« Fichier actuel : [epub_filename] »* avec un bouton *« Remplacer »*.
+- Tant que l'administrateur ne téléverse pas un nouvel ePub, le frontend **n'envoie pas `file_url` ni `epub_filename`** dans le `PUT` afin de conserver le fichier existant.
+
+### 8.3 Aperçu d'un livre (brouillon ou publié) : `GET /api/v1/admin/books/{book_id}/preview/{inner_path}`
+
+- Le bouton **« Aperçu »** du catalogue admin ouvre `EpubWebReader` en mode `previewMode` sur :
+  ```js
+  ePub(`${API}/api/v1/admin/books/${bookId}/preview/`, { requestCredentials: true })
+  ```
+- En mode aperçu :
+  - Aucun appel n'est effectué vers `GET` ou `PUT /api/v1/library/{book_id}/progress`.
+  - Un bandeau **« Aperçu admin »** est affiché en haut du lecteur.
+  - Si l'API renvoie `404` (`EPUB_NOT_AVAILABLE`), le lecteur affiche : *« Aucun fichier ePub n'est rattaché à ce livre. »*.
+
+

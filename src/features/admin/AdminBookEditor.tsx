@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from "react"
+import React, { useState, useRef, useEffect, useMemo, useCallback } from "react"
 import {
   ArrowLeft,
   UploadCloud,
@@ -7,7 +7,6 @@ import {
   Check,
   CheckCircle2,
   Trash2,
-  X,
   Plus,
   AlertCircle,
   Eye,
@@ -16,11 +15,26 @@ import {
   Info,
   Sparkles,
   Tag,
+  RefreshCw,
 } from "lucide-react"
 import { Button } from "@figma/astraui"
+import { ApiError } from "@/lib/api-errors"
 import type { Book } from "@/features/catalog/types"
-import { CATALOG_CATEGORIES } from "@/features/catalog/catalog.constants"
-import { uploadCoverApi, uploadEpubApi } from "./admin.api"
+import type { AdminCategory } from "./types"
+import {
+  createAdminCategoryApi,
+  getAdminBookByIdApi,
+  getAdminCategoriesApi,
+  uploadCoverApi,
+  uploadEpubApi,
+} from "./admin.api"
+import {
+  extractCategoryFromErrorDetails,
+  findMatchingCategory,
+  hasBookEpubFile,
+  isAdminBookPublished,
+  type BookSaveMeta,
+} from "./admin-books.utils"
 
 export const SUPPORTED_LANGUAGES = [
   { code: "fr", label: "Français" },
@@ -30,46 +44,103 @@ export const SUPPORTED_LANGUAGES = [
 export interface AdminBookEditorProps {
   book: Book | null
   existingBooks: Book[]
+  defaultCategory?: string
+  onCategoryUsed?: (categoryName: string) => void
   onClose: () => void
-  onSave: (book: Book) => void
+  onSave: (book: Book, meta: BookSaveMeta) => Promise<void> | void
 }
 
 export function AdminBookEditor({
   book,
   existingBooks,
+  defaultCategory = "",
+  onCategoryUsed,
   onClose,
   onSave,
 }: AdminBookEditorProps) {
-  // Liste des catégories existantes enrichie dynamiquement
-  const [availableCategories, setAvailableCategories] = useState<string[]>(() => {
-    const base = CATALOG_CATEGORIES.map((c) => c.value)
-    const fromBooks = existingBooks.map((b) => b.category?.trim()).filter(Boolean)
-    if (book?.category?.trim()) fromBooks.push(book.category.trim())
-    return Array.from(new Set([...base, ...fromBooks]))
-  })
+  const isEdit = Boolean(book)
 
-  // État du mini-formulaire d'ajout de nouvelle catégorie
+  // Catégories chargées dynamiquement depuis GET /api/v1/admin/categories
+  const [adminCategories, setAdminCategories] = useState<AdminCategory[]>([])
+  const [categoriesLoading, setCategoriesLoading] = useState(true)
+  const [categoriesError, setCategoriesError] = useState<string | null>(null)
+
+  // État du mini-formulaire d'ajout de nouvelle catégorie (POST /api/v1/admin/categories)
   const [isAddingCategory, setIsAddingCategory] = useState(false)
   const [newCategoryName, setNewCategoryName] = useState("")
-  const [categoryFeedback, setCategoryFeedback] = useState<string | null>(null)
+  const [newCategoryDescription, setNewCategoryDescription] = useState("")
+  const [creatingCategory, setCreatingCategory] = useState(false)
+  const [categoryFeedback, setCategoryFeedback] = useState<{
+    tone: "success" | "warning" | "error"
+    message: string
+  } | null>(null)
 
   // Formulaire principal
   const [form, setForm] = useState({
     title: book?.title ?? "",
     subtitle: book?.subtitle ?? "",
     author: book?.author ?? "",
-    category: book?.category ?? "Roman",
+    category: book?.category ?? defaultCategory ?? "",
     price: book ? String(book.price) : "",
-    pages: book ? String(book.pages) : "160",
-    year: book ? String(book.year) : String(new Date().getFullYear()),
+    pages: book ? (book.pages > 0 ? String(book.pages) : "") : "160",
+    year:
+      book && book.year
+        ? String(book.year)
+        : String(new Date().getFullYear()),
     language: book?.language ?? "fr",
     cover: book?.cover ?? "",
     description: book?.description ?? "",
-    published: book?.published !== false,
+    published: book ? isAdminBookPublished(book) : false,
   })
 
-  const setField = (key: keyof typeof form, value: any) =>
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const defaultCategoryRef = useRef(defaultCategory)
+  defaultCategoryRef.current = defaultCategory
+
+  const setField = (key: keyof typeof form, value: any) => {
+    setSaveError(null)
     setForm((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const loadCategories = useCallback(async () => {
+    setCategoriesLoading(true)
+    setCategoriesError(null)
+    try {
+      const items = await getAdminCategoriesApi()
+      setAdminCategories(items)
+      setForm((prev) => {
+        if (prev.category.trim()) {
+          const canonical = findMatchingCategory(items, prev.category)
+          if (canonical && canonical.name !== prev.category) {
+            return { ...prev, category: canonical.name }
+          }
+          return prev
+        }
+        const preferredName = defaultCategoryRef.current.trim()
+        if (preferredName) {
+          const preferred = findMatchingCategory(items, preferredName)
+          if (preferred) return { ...prev, category: preferred.name }
+        }
+        if (items.length > 0) {
+          return { ...prev, category: items[0].name }
+        }
+        return prev
+      })
+    } catch (err: unknown) {
+      setCategoriesError(
+        err instanceof Error
+          ? err.message
+          : "Impossible de charger les catégories depuis le serveur.",
+      )
+    } finally {
+      setCategoriesLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadCategories()
+  }, [loadCategories])
 
   // Gestion de la couverture
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -114,32 +185,72 @@ export function AdminBookEditor({
     }
   }
 
-  // Gestion du fichier ePub
+  // Gestion du fichier ePub : conserver l'existant si non remplacé en édition
   const epubInputRef = useRef<HTMLInputElement>(null)
   const [isDraggingEpub, setIsDraggingEpub] = useState(false)
   const [epubUploading, setEpubUploading] = useState(false)
   const [epubProgress, setEpubProgress] = useState(0)
   const [epubStatusText, setEpubStatusText] = useState("")
   const [epubError, setEpubError] = useState<string | null>(null)
+
+  const [existingHasFile, setExistingHasFile] = useState<boolean>(() =>
+    isEdit ? hasBookEpubFile(book) : false,
+  )
+  const [existingEpubFilename, setExistingEpubFilename] = useState<string>(
+    () => book?.epub_filename?.trim() || "",
+  )
+  const [existingFileSize, setExistingFileSize] = useState<number | undefined>(
+    () => book?.file_size,
+  )
+
+  const [epubReplaced, setEpubReplaced] = useState(false)
   const [epubFile, setEpubFile] = useState<{
     name: string
     size: string
     rawSize?: number
-  } | null>(
-    book?.file_url
-      ? {
-          name: book.epub_filename || "Livre numérique.epub",
-          size:
-            typeof book.file_size === "number" && book.file_size > 0
-              ? `${(book.file_size / (1024 * 1024)).toFixed(1)} Mo`
-              : "Format ePub 3",
-          rawSize: typeof book.file_size === "number" ? book.file_size : undefined,
-        }
-      : null,
+  } | null>(null)
+  const [fileUrl, setFileUrl] = useState("")
+  const [epubFilename, setEpubFilename] = useState("")
+  const [epubSizeBytes, setEpubSizeBytes] = useState<number | undefined>(
+    undefined,
   )
-  const [fileUrl, setFileUrl] = useState(book?.file_url || "")
-  const [epubFilename, setEpubFilename] = useState(book?.epub_filename || "")
-  const [epubSizeBytes, setEpubSizeBytes] = useState<number | undefined>(book?.file_size)
+
+  // En mode édition, hydrater une seule fois les champs détaillés (epub_filename, subtitle, description…) si absents de la liste
+  useEffect(() => {
+    if (!isEdit || !book?.id) return
+    let active = true
+    void getAdminBookByIdApi(book.id).then((detail) => {
+      if (!active || !detail) return
+      if (hasBookEpubFile(detail)) {
+        setExistingHasFile(true)
+      }
+      if (detail.epub_filename?.trim()) {
+        setExistingEpubFilename(detail.epub_filename.trim())
+      }
+      if (typeof detail.file_size === "number" && detail.file_size > 0) {
+        setExistingFileSize(detail.file_size)
+      }
+      setForm((prev) => ({
+        ...prev,
+        subtitle: prev.subtitle || detail.subtitle || "",
+        description: prev.description || detail.description || "",
+        pages:
+          prev.pages ||
+          (typeof detail.pages === "number" && detail.pages > 0
+            ? String(detail.pages)
+            : ""),
+        year:
+          prev.year ||
+          (typeof detail.year === "number" && detail.year > 0
+            ? String(detail.year)
+            : prev.year),
+        cover: prev.cover || detail.cover || "",
+      }))
+    })
+    return () => {
+      active = false
+    }
+  }, [isEdit, book?.id])
 
   const MAX_EPUB_SIZE = 50 * 1024 * 1024 // 50 Mo
 
@@ -159,14 +270,6 @@ export function AdminBookEditor({
         ? `${(file.size / (1024 * 1024)).toFixed(1)} Mo`
         : `${Math.round(file.size / 1024)} Ko`
 
-    setEpubFile({
-      name: file.name,
-      size: humanSize,
-      rawSize: file.size,
-    })
-    setEpubFilename(file.name)
-    setEpubSizeBytes(file.size)
-
     setEpubUploading(true)
     setEpubProgress(10)
     setEpubStatusText("Préparation du transfert de l'ePub...")
@@ -184,38 +287,116 @@ export function AdminBookEditor({
       clearInterval(progressTimer)
       setEpubProgress(100)
       setEpubStatusText("ePub téléversé et validé avec succès !")
-      if (res.file_url) setFileUrl(res.file_url)
-      if (res.filename) setEpubFilename(res.filename)
-      if (typeof res.size_bytes === "number") setEpubSizeBytes(res.size_bytes)
+      setEpubFile({
+        name: res.filename || file.name,
+        size: humanSize,
+        rawSize: res.size_bytes ?? file.size,
+      })
+      setFileUrl(res.file_url || "")
+      setEpubFilename(res.filename || file.name)
+      setEpubSizeBytes(res.size_bytes ?? file.size)
+      setEpubReplaced(true)
     } catch (err: any) {
       clearInterval(progressTimer)
       setEpubError(err?.message || "Échec du téléversement du fichier ePub.")
-      setEpubFile(null)
-      setFileUrl("")
+      if (epubInputRef.current) epubInputRef.current.value = ""
     } finally {
-      setTimeout(() => setEpubUploading(false), 500)
+      setTimeout(() => setEpubUploading(false), 400)
     }
   }
 
-  // Ajout dynamique d'une nouvelle catégorie
-  const handleAddNewCategory = (e: React.FormEvent) => {
+  // Création d'une nouvelle catégorie via POST /api/v1/admin/categories
+  const handleAddNewCategory = async (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = newCategoryName.trim()
-    if (!trimmed) return
+    if (!trimmed || creatingCategory) return
 
-    const normalizedExists = availableCategories.some(
-      (c) => c.toLowerCase() === trimmed.toLowerCase(),
-    )
+    setCreatingCategory(true)
+    setCategoryFeedback(null)
 
-    if (!normalizedExists) {
-      setAvailableCategories((prev) => [...prev, trimmed])
+    try {
+      const res = await createAdminCategoryApi({
+        name: trimmed,
+        description: newCategoryDescription.trim() || undefined,
+      })
+      const created: AdminCategory = res.category ?? {
+        id: `cat-${Date.now()}`,
+        name: trimmed,
+        slug: trimmed.toLowerCase().replace(/\s+/g, "-"),
+        description: newCategoryDescription.trim() || null,
+        books_count: 0,
+      }
+
+      setAdminCategories((prev) => {
+        const exists = prev.some(
+          (c) =>
+            (created.id && c.id === created.id) ||
+            c.name.toLowerCase() === created.name.toLowerCase(),
+        )
+        return exists ? prev : [...prev, created]
+      })
+      setField("category", created.name)
+      onCategoryUsed?.(created.name)
+      setNewCategoryName("")
+      setNewCategoryDescription("")
+      setIsAddingCategory(false)
+      setCategoryFeedback({
+        tone: "success",
+        message: `Catégorie « ${created.name} » créée et sélectionnée.`,
+      })
+    } catch (err: unknown) {
+      if (
+        err instanceof ApiError &&
+        (err.status === 409 || err.code === "CATEGORY_EXISTS")
+      ) {
+        const fromDetails = extractCategoryFromErrorDetails(err.details)
+        let matched =
+          fromDetails ?? findMatchingCategory(adminCategories, trimmed)
+
+        if (!matched) {
+          try {
+            const refreshed = await getAdminCategoriesApi()
+            setAdminCategories(refreshed)
+            matched = findMatchingCategory(refreshed, trimmed)
+          } catch {}
+        } else if (fromDetails) {
+          setAdminCategories((prev) => {
+            const exists = prev.some(
+              (c) =>
+                (fromDetails.id && c.id === fromDetails.id) ||
+                c.name.toLowerCase() === fromDetails.name.toLowerCase(),
+            )
+            return exists ? prev : [...prev, fromDetails]
+          })
+        }
+
+        if (matched) {
+          setField("category", matched.name)
+          onCategoryUsed?.(matched.name)
+        }
+        setNewCategoryName("")
+        setNewCategoryDescription("")
+        setIsAddingCategory(false)
+        setCategoryFeedback({
+          tone: "warning",
+          message:
+            err.message ||
+            (matched
+              ? `Cette catégorie existe déjà : « ${matched.name} » a été sélectionnée.`
+              : "Cette catégorie existe déjà."),
+        })
+      } else {
+        setCategoryFeedback({
+          tone: "error",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Impossible de créer la catégorie.",
+        })
+      }
+    } finally {
+      setCreatingCategory(false)
     }
-
-    setField("category", trimmed)
-    setNewCategoryName("")
-    setIsAddingCategory(false)
-    setCategoryFeedback(`Nouvelle catégorie « ${trimmed} » créée et sélectionnée !`)
-    setTimeout(() => setCategoryFeedback(null), 4000)
   }
 
   // Liste des auteurs pour l'autocomplétion
@@ -227,68 +408,132 @@ export function AdminBookEditor({
     return Array.from(set).sort((a, b) => a.localeCompare(b, "fr"))
   }, [existingBooks])
 
-  // Validation
-  const isValid =
-    form.title.trim().length > 0 &&
-    form.author.trim().length > 0 &&
-    Number(form.price) > 0 &&
-    form.category.trim().length > 0 &&
-    form.cover.trim().length > 0 &&
-    Boolean(fileUrl || epubFile || book?.has_file)
+  // Options affichées dans la liste déroulante des catégories
+  const categoryOptions = useMemo(() => {
+    const list = [...adminCategories]
+    if (
+      form.category.trim() &&
+      !list.some(
+        (c) => c.name.toLowerCase() === form.category.trim().toLowerCase(),
+      )
+    ) {
+      list.unshift({
+        id: "__current__",
+        name: form.category.trim(),
+        slug: form.category.trim().toLowerCase(),
+        books_count: 0,
+      })
+    }
+    return list
+  }, [adminCategories, form.category])
 
+  // Présence ePub : nouveau fichier téléversé OU fichier déjà rattaché côté backend (has_file / file_url / epub_filename)
+  const hasEpub = Boolean((epubReplaced && fileUrl) || existingHasFile || (!isEdit && fileUrl))
+  const hasCover = form.cover.trim().length > 0
+
+  // Validation : en publication, couverture + ePub obligatoires ; en brouillon, champs principaux requis
   const missingFields: string[] = []
   if (!form.title.trim()) missingFields.push("Titre")
   if (!form.author.trim()) missingFields.push("Auteur")
-  if (!Number(form.price)) missingFields.push("Prix (> 0 FCFA)")
-  if (!form.cover.trim()) missingFields.push("Couverture")
-  if (!fileUrl && !epubFile && !book?.has_file) missingFields.push("Fichier ePub")
+  if (!(Number(form.price) > 0)) missingFields.push("Prix (> 0 FCFA)")
+  if (!form.category.trim()) missingFields.push("Catégorie")
+  if (form.published && !hasCover) missingFields.push("Couverture")
+  if (form.published && !hasEpub) missingFields.push("Fichier ePub")
+
+  const isValid = missingFields.length === 0
+
+  const handleSave = useCallback(async () => {
+    if (!isValid || epubUploading || coverUploading || saving) return
+
+    setSaving(true)
+    setSaveError(null)
+
+    const id = book?.id ?? `book-${Date.now()}`
+    const description =
+      form.description.trim() ||
+      `${form.title.trim()} par ${form.author.trim()}. Une œuvre publiée sur YéYéBook.`
+
+    const finalBook: Book = {
+      id,
+      slug: book?.slug,
+      title: form.title.trim(),
+      subtitle: form.subtitle.trim() || undefined,
+      author: form.author.trim(),
+      category: form.category.trim(),
+      price: Number(form.price),
+      pages: Number(form.pages) || 0,
+      year: Number(form.year) || new Date().getFullYear(),
+      rating: book?.rating ?? 0,
+      reviews: book?.reviews ?? 0,
+      cover: form.cover.trim(),
+      file_url: epubReplaced ? fileUrl : book?.file_url,
+      epub_filename: epubReplaced
+        ? epubFilename || epubFile?.name
+        : existingEpubFilename || book?.epub_filename,
+      has_file: hasEpub,
+      file_size: epubReplaced
+        ? epubSizeBytes
+        : existingFileSize ?? book?.file_size,
+      language: form.language,
+      description,
+      chapters: book?.chapters ?? [],
+      status: form.published ? "published" : "draft",
+      published: form.published,
+    }
+
+    onCategoryUsed?.(form.category.trim())
+
+    try {
+      await onSave(finalBook, { isEdit, epubReplaced })
+    } catch (err: unknown) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Impossible d'enregistrer le livre. Vérifiez vos champs et réessayez.",
+      )
+    } finally {
+      setSaving(false)
+    }
+  }, [
+    isValid,
+    epubUploading,
+    coverUploading,
+    saving,
+    book,
+    form,
+    epubReplaced,
+    fileUrl,
+    epubFilename,
+    epubFile,
+    existingEpubFilename,
+    hasEpub,
+    epubSizeBytes,
+    existingFileSize,
+    isEdit,
+    onCategoryUsed,
+    onSave,
+  ])
 
   // Raccourci clavier Ctrl+S ou Cmd+S
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault()
-        if (isValid && !epubUploading && !coverUploading) {
-          handleSave()
+        if (isValid && !epubUploading && !coverUploading && !saving) {
+          void handleSave()
         }
       }
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [isValid, form, fileUrl, epubFile, epubUploading, coverUploading])
+  }, [isValid, epubUploading, coverUploading, saving, handleSave])
 
-  const handleSave = () => {
-    if (!isValid || epubUploading || coverUploading) return
-
-    const id = book?.id ?? `book-${Date.now()}`
-    const description =
-      form.description.trim() ||
-      `${form.title} par ${form.author}. Une œuvre captivante publiée par les éditions YéYéBook.`
-
-    const finalBook: Book = {
-      id,
-      title: form.title.trim(),
-      subtitle: form.subtitle.trim() || undefined,
-      author: form.author.trim(),
-      category: form.category,
-      price: Number(form.price),
-      pages: Number(form.pages) || 120,
-      year: Number(form.year) || new Date().getFullYear(),
-      rating: book?.rating ?? 0,
-      reviews: book?.reviews ?? 0,
-      cover: form.cover.trim(),
-      file_url: fileUrl || book?.file_url || undefined,
-      epub_filename: epubFilename || book?.epub_filename || epubFile?.name || undefined,
-      has_file: Boolean(fileUrl || book?.has_file),
-      file_size: epubSizeBytes ?? book?.file_size ?? undefined,
-      language: form.language,
-      description,
-      chapters: book?.chapters ?? [],
-      published: form.published,
-    }
-
-    onSave(finalBook)
-  }
+  const existingSizeLabel =
+    typeof existingFileSize === "number" && existingFileSize > 0
+      ? existingFileSize > 1024 * 1024
+        ? `${(existingFileSize / (1024 * 1024)).toFixed(1)} Mo`
+        : `${Math.round(existingFileSize / 1024)} Ko`
+      : null
 
   return (
     <div className="flex flex-col flex-1 animate-fade min-w-0">
@@ -331,29 +576,31 @@ export function AdminBookEditor({
 
           {/* Boutons d'action dans l'en-tête (Desktop & Tablette) */}
           <div className="hidden sm:flex items-center gap-sm shrink-0">
-            <Button variant="neutral" size="medium" onClick={onClose}>
+            <Button variant="neutral" size="medium" onClick={onClose} disabled={saving}>
               Annuler
             </Button>
             <Button
               variant="primary"
               size="medium"
-              disabled={!isValid || epubUploading || coverUploading}
-              onClick={handleSave}
+              disabled={!isValid || epubUploading || coverUploading || saving}
+              onClick={() => void handleSave()}
               iconStart={
-                epubUploading || coverUploading ? (
+                epubUploading || coverUploading || saving ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <Check className="w-4 h-4" />
                 )
               }
             >
-              {epubUploading
-                ? "Téléversement ePub…"
-                : coverUploading
-                  ? "Téléversement couverture…"
-                  : book
-                    ? "Enregistrer"
-                    : "Créer le titre"}
+              {saving
+                ? "Enregistrement…"
+                : epubUploading
+                  ? "Téléversement ePub…"
+                  : coverUploading
+                    ? "Téléversement couverture…"
+                    : book
+                      ? "Enregistrer"
+                      : "Créer le titre"}
             </Button>
           </div>
 
@@ -361,20 +608,20 @@ export function AdminBookEditor({
           <div className="flex sm:hidden items-center gap-xs shrink-0">
             <button
               type="button"
-              disabled={!isValid || epubUploading || coverUploading}
-              onClick={handleSave}
+              disabled={!isValid || epubUploading || coverUploading || saving}
+              onClick={() => void handleSave()}
               className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-corner-md text-xs font-semibold shadow-xs transition-all cursor-pointer ${
-                !isValid || epubUploading || coverUploading
+                !isValid || epubUploading || coverUploading || saving
                   ? "bg-brand-primary/40 text-on-brand/70 cursor-not-allowed"
                   : "bg-brand-primary text-on-brand hover:brightness-105 active:scale-95"
               }`}
             >
-              {epubUploading || coverUploading ? (
+              {epubUploading || coverUploading || saving ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <Check className="w-3.5 h-3.5" />
               )}
-              <span>{book ? "Enregistrer" : "Créer"}</span>
+              <span>{saving ? "Envoi…" : book ? "Enregistrer" : "Créer"}</span>
             </button>
           </div>
         </div>
@@ -382,6 +629,15 @@ export function AdminBookEditor({
 
       {/* Contenu principal du formulaire */}
       <main className="flex-1 max-w-[1500px] w-full mx-auto px-sm sm:px-md md:px-xl py-md sm:py-xl md:py-2xl pb-28 sm:pb-12">
+        {saveError && (
+          <div
+            role="alert"
+            className="mb-lg flex items-start gap-sm rounded-corner-lg border border-danger/30 bg-state-error-bg px-lg py-md text-label-sm font-medium text-danger"
+          >
+            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{saveError}</span>
+          </div>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-[1.5fr_1fr] gap-md sm:gap-xl lg:gap-2xl items-start">
           {/* Colonne Gauche : Données éditoriales et métadonnées */}
           <div className="flex flex-col gap-md sm:gap-xl lg:gap-2xl min-w-0">
@@ -553,7 +809,7 @@ export function AdminBookEditor({
               </div>
             </section>
 
-            {/* Carte 2 : Catégorie & Classification avec Création Dynamique */}
+            {/* Carte 2 : Catégorie & Classification (GET/POST /api/v1/admin/categories) */}
             <section className="rounded-corner-xl bg-surface-bg border border-border-secondary p-md sm:p-lg md:p-xl shadow-xs">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-sm mb-md sm:mb-lg">
                 <div className="flex items-center gap-sm">
@@ -565,7 +821,7 @@ export function AdminBookEditor({
                       Catégorie de l'ouvrage <span className="text-brand-primary">*</span>
                     </h2>
                     <p className="text-video-title text-text-tertiary">
-                      Sélectionnez ou créez une catégorie pour ce livre.
+                      Sélectionnez une catégorie existante ou créez-en une nouvelle.
                     </p>
                   </div>
                 </div>
@@ -573,96 +829,192 @@ export function AdminBookEditor({
                 {!isAddingCategory && (
                   <button
                     type="button"
-                    onClick={() => setIsAddingCategory(true)}
+                    onClick={() => {
+                      setIsAddingCategory(true)
+                      setCategoryFeedback(null)
+                    }}
                     className="inline-flex items-center justify-center gap-xs px-md py-2 rounded-corner-md bg-brand-primary/10 text-brand-primary hover:bg-brand-primary hover:text-white text-xs sm:text-label-sm font-semibold transition-all cursor-pointer min-h-[40px] w-full sm:w-auto"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>Créer une catégorie</span>
+                    <span>Nouvelle catégorie</span>
                   </button>
                 )}
               </div>
 
-              {/* Message de confirmation de création d'une catégorie */}
+              {/* Message de retour création / doublon de catégorie */}
               {categoryFeedback && (
-                <div className="mb-md p-sm sm:p-md rounded-corner-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 dark:text-emerald-300 text-xs sm:text-label-sm flex items-center gap-sm animate-fade">
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                  <span>{categoryFeedback}</span>
+                <div
+                  role={categoryFeedback.tone === "error" ? "alert" : "status"}
+                  className={`mb-md p-sm sm:p-md rounded-corner-md border text-xs sm:text-label-sm flex items-start gap-sm animate-fade ${
+                    categoryFeedback.tone === "success"
+                      ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-800"
+                      : categoryFeedback.tone === "warning"
+                        ? "bg-amber-50 border-amber-300 text-amber-950"
+                        : "bg-state-error-bg border-danger/30 text-danger"
+                  }`}
+                >
+                  {categoryFeedback.tone === "success" ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
+                  ) : (
+                    <AlertCircle
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        categoryFeedback.tone === "warning"
+                          ? "text-amber-700"
+                          : "text-danger"
+                      }`}
+                    />
+                  )}
+                  <span>{categoryFeedback.message}</span>
                 </div>
               )}
 
               {/* Formulaire dynamique d'ajout d'une nouvelle catégorie */}
               {isAddingCategory && (
                 <div className="mb-md sm:mb-lg p-md sm:p-lg rounded-corner-lg border-2 border-dashed border-brand-primary/40 bg-brand-tertiary/30 animate-fade">
-                  <form onSubmit={handleAddNewCategory} className="flex flex-col gap-sm">
+                  <form onSubmit={(e) => void handleAddNewCategory(e)} className="flex flex-col gap-md">
                     <p className="text-xs sm:text-label-sm font-semibold text-text-primary flex items-center gap-xs">
                       <Sparkles className="w-4 h-4 text-brand-primary" />
-                      Créer une nouvelle catégorie pour ce livre
+                      Nouvelle catégorie
                     </p>
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-sm">
-                      <input
-                        type="text"
-                        autoFocus
-                        value={newCategoryName}
-                        onChange={(e) => setNewCategoryName(e.target.value)}
-                        placeholder="ex: Philosophie, Essai, Biographie, Jeunesse..."
-                        className="w-full sm:flex-1 text-base sm:text-label-sm rounded-corner-md border border-border-secondary bg-surface-bg px-md sm:px-lg py-sm sm:py-md text-text-primary placeholder:text-text-tertiary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 min-h-[44px]"
-                      />
-                      <div className="flex items-center gap-sm">
-                        <Button
-                          type="submit"
-                          variant="primary"
-                          size="medium"
-                          iconStart={<Check className="w-4 h-4" />}
-                          disabled={!newCategoryName.trim()}
+                    <div className="flex flex-col gap-sm">
+                      <div>
+                        <label
+                          htmlFor="new-category-name"
+                          className="block text-video-title font-medium text-text-secondary mb-xs"
                         >
-                          Créer
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="neutral"
-                          size="medium"
-                          onClick={() => {
-                            setIsAddingCategory(false)
-                            setNewCategoryName("")
-                          }}
+                          Nom de la catégorie <span className="text-brand-primary">*</span>
+                        </label>
+                        <input
+                          id="new-category-name"
+                          type="text"
+                          autoFocus
+                          disabled={creatingCategory}
+                          value={newCategoryName}
+                          onChange={(e) => setNewCategoryName(e.target.value)}
+                          placeholder="ex: Informatique, Business, Développement personnel..."
+                          className="w-full text-base sm:text-label-sm rounded-corner-md border border-border-secondary bg-surface-bg px-md sm:px-lg py-sm sm:py-md text-text-primary placeholder:text-text-tertiary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 min-h-[44px]"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="new-category-description"
+                          className="block text-video-title font-medium text-text-secondary mb-xs"
                         >
-                          Annuler
-                        </Button>
+                          Description <span className="text-text-tertiary font-normal">(facultative)</span>
+                        </label>
+                        <input
+                          id="new-category-description"
+                          type="text"
+                          disabled={creatingCategory}
+                          value={newCategoryDescription}
+                          onChange={(e) => setNewCategoryDescription(e.target.value)}
+                          placeholder="Courte présentation de la catégorie..."
+                          className="w-full text-base sm:text-label-sm rounded-corner-md border border-border-secondary bg-surface-bg px-md sm:px-lg py-sm sm:py-md text-text-primary placeholder:text-text-tertiary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 min-h-[44px]"
+                        />
                       </div>
                     </div>
-                    <p className="text-video-title text-text-tertiary">
-                      Cette catégorie sera immédiatement attribuée à ce livre et ajoutée aux filtres.
-                    </p>
+                    <div className="flex flex-wrap items-center gap-sm">
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="medium"
+                        iconStart={
+                          creatingCategory ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Check className="w-4 h-4" />
+                          )
+                        }
+                        disabled={!newCategoryName.trim() || creatingCategory}
+                      >
+                        {creatingCategory ? "Création…" : "Créer la catégorie"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="neutral"
+                        size="medium"
+                        disabled={creatingCategory}
+                        onClick={() => {
+                          setIsAddingCategory(false)
+                          setNewCategoryName("")
+                          setNewCategoryDescription("")
+                        }}
+                      >
+                        Annuler
+                      </Button>
+                    </div>
                   </form>
                 </div>
               )}
 
-              {/* Badges de catégories sélectionnables (tactiles et adaptés mobile) */}
-              <div
-                className="flex flex-wrap gap-xs sm:gap-sm"
-                role="radiogroup"
-                aria-label="Catégories disponibles"
-              >
-                {availableCategories.map((cat) => {
-                  const isSelected = form.category.toLowerCase() === cat.toLowerCase()
-                  return (
+              {/* Liste déroulante remplie depuis GET /api/v1/admin/categories */}
+              <div className="flex flex-col gap-xs">
+                <label
+                  htmlFor="book-category-select"
+                  className="block text-label-sm font-medium text-text-secondary"
+                >
+                  Catégorie attribuée <span className="text-brand-primary">*</span>
+                </label>
+
+                {categoriesError ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-sm rounded-corner-md border border-danger/30 bg-state-error-bg px-md py-sm text-label-sm text-danger">
+                    <span className="flex items-center gap-xs">
+                      <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      {categoriesError}
+                    </span>
                     <button
-                      key={cat}
                       type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      onClick={() => setField("category", cat)}
-                      className={`inline-flex items-center gap-xs px-md sm:px-lg py-1.5 sm:py-2 rounded-corner-full text-xs sm:text-label-sm font-medium border transition-all cursor-pointer min-h-[38px] ${
-                        isSelected
-                          ? "bg-brand-primary text-on-brand border-brand-primary shadow-xs font-semibold"
-                          : "bg-surface-secondary-bg/60 text-text-secondary border-border-secondary hover:border-brand-primary hover:text-text-primary hover:bg-surface-secondary-bg"
-                      }`}
+                      onClick={() => void loadCategories()}
+                      className="inline-flex items-center gap-xs text-xs font-semibold underline cursor-pointer shrink-0"
                     >
-                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />}
-                      <span>{cat}</span>
+                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                      Réessayer
                     </button>
-                  )
-                })}
+                  </div>
+                ) : (
+                  <div className="relative">
+                    <select
+                      id="book-category-select"
+                      value={form.category}
+                      disabled={categoriesLoading && categoryOptions.length === 0}
+                      onChange={(e) => {
+                        setField("category", e.target.value)
+                        if (e.target.value.trim()) {
+                          onCategoryUsed?.(e.target.value.trim())
+                        }
+                      }}
+                      className="w-full text-base sm:text-label-sm font-medium rounded-corner-md border border-border-secondary bg-surface-bg px-md sm:px-lg py-sm sm:py-md text-text-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 transition-all min-h-[44px] cursor-pointer disabled:opacity-60"
+                    >
+                      {categoriesLoading && categoryOptions.length === 0 ? (
+                        <option value="">Chargement des catégories…</option>
+                      ) : categoryOptions.length === 0 ? (
+                        <option value="">
+                          Aucune catégorie — utilisez « Nouvelle catégorie »
+                        </option>
+                      ) : (
+                        <>
+                          {!form.category && (
+                            <option value="">Sélectionner une catégorie…</option>
+                          )}
+                          {categoryOptions.map((cat) => (
+                            <option key={cat.id || cat.name} value={cat.name}>
+                              {cat.name}
+                              {cat.books_count > 0
+                                ? ` (${cat.books_count} livre${cat.books_count > 1 ? "s" : ""})`
+                                : ""}
+                            </option>
+                          ))}
+                        </>
+                      )}
+                    </select>
+                  </div>
+                )}
+
+                {!categoriesLoading && !categoriesError && adminCategories.length > 0 && (
+                  <p className="text-video-title text-text-tertiary">
+                    {adminCategories.length} catégorie{adminCategories.length > 1 ? "s" : ""} disponible{adminCategories.length > 1 ? "s" : ""} · votre choix est conservé pour le prochain livre.
+                  </p>
+                )}
               </div>
             </section>
 
@@ -968,8 +1320,8 @@ export function AdminBookEditor({
 
                   <p className="text-video-title text-text-secondary">{epubStatusText}</p>
                 </div>
-              ) : epubFile ? (
-                /* Fichier ePub validé */
+              ) : epubReplaced && epubFile ? (
+                /* Nouveau fichier ePub téléversé (remplacement ou création) */
                 <div className="flex items-center gap-sm sm:gap-md p-md rounded-corner-lg border border-emerald-500/30 bg-emerald-500/5">
                   <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-corner-md bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 flex items-center justify-center shrink-0">
                     <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -977,7 +1329,7 @@ export function AdminBookEditor({
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-xs">
                       <p className="text-xs sm:text-label-sm font-semibold text-text-primary truncate">
-                        {epubFile.name}
+                        {isEdit ? `Nouveau fichier : ${epubFile.name}` : epubFile.name}
                       </p>
                       <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" />
                     </div>
@@ -991,21 +1343,61 @@ export function AdminBookEditor({
                       onClick={() => epubInputRef.current?.click()}
                       className="text-video-title text-brand-primary font-semibold hover:underline cursor-pointer px-sm py-xs"
                     >
-                      Changer
+                      Remplacer
                     </button>
                     <button
                       type="button"
                       onClick={() => {
                         setEpubFile(null)
                         setFileUrl("")
+                        setEpubFilename("")
+                        setEpubSizeBytes(undefined)
+                        setEpubReplaced(false)
                         if (epubInputRef.current) epubInputRef.current.value = ""
                       }}
-                      aria-label="Supprimer l'ePub"
+                      aria-label={
+                        existingHasFile
+                          ? "Annuler le remplacement et conserver l'ePub actuel"
+                          : "Supprimer l'ePub"
+                      }
+                      title={
+                        existingHasFile
+                          ? "Conserver le fichier actuel"
+                          : "Supprimer l'ePub"
+                      }
                       className="text-text-tertiary hover:text-danger p-xs transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
+                </div>
+              ) : existingHasFile ? (
+                /* Fichier ePub déjà rattaché côté backend (has_file: true) */
+                <div className="flex flex-col sm:flex-row sm:items-center gap-sm sm:gap-md p-md rounded-corner-lg border border-emerald-500/30 bg-emerald-500/5">
+                  <div className="flex items-center gap-sm sm:gap-md flex-1 min-w-0">
+                    <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-corner-md bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 flex items-center justify-center shrink-0">
+                      <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-xs">
+                        <p className="text-xs sm:text-label-sm font-semibold text-text-primary truncate">
+                          Fichier actuel : {existingEpubFilename || "Fichier ePub rattaché"}
+                        </p>
+                        <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" />
+                      </div>
+                      <p className="text-video-title text-text-tertiary">
+                        {existingSizeLabel ? `${existingSizeLabel} · ` : ""}
+                        Conservé automatiquement si non remplacé
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => epubInputRef.current?.click()}
+                    className="inline-flex items-center justify-center rounded-corner-md border border-brand-primary/30 bg-surface-bg px-md py-xs text-xs sm:text-video-title font-semibold text-brand-primary hover:bg-brand-primary hover:text-white transition-colors cursor-pointer shrink-0"
+                  >
+                    Remplacer
+                  </button>
                 </div>
               ) : (
                 /* Zone de dépôt ePub tactile */
@@ -1105,35 +1497,35 @@ export function AdminBookEditor({
                     <span className="w-4 h-4 rounded-full border border-border-secondary shrink-0" />
                   )}
                   <span className={form.category.trim() ? "text-text-primary" : "text-text-tertiary"}>
-                    Catégorie ({form.category})
+                    Catégorie {form.category.trim() ? `(${form.category})` : ""}
                   </span>
                 </li>
 
                 <li className="flex items-center gap-sm">
-                  {form.cover.trim() ? (
+                  {hasCover ? (
                     <Check className="w-4 h-4 text-emerald-600 shrink-0" />
                   ) : (
                     <span className="w-4 h-4 rounded-full border border-border-secondary shrink-0" />
                   )}
-                  <span className={form.cover.trim() ? "text-text-primary" : "text-text-tertiary"}>
-                    Couverture de l'e-book
+                  <span className={hasCover ? "text-text-primary" : "text-text-tertiary"}>
+                    Couverture de l'e-book{!hasCover && !form.published ? " (requise pour publier)" : ""}
                   </span>
                 </li>
 
                 <li className="flex items-center gap-sm">
-                  {fileUrl || epubFile || book?.has_file ? (
+                  {hasEpub ? (
                     <Check className="w-4 h-4 text-emerald-600 shrink-0" />
                   ) : (
                     <span className="w-4 h-4 rounded-full border border-border-secondary shrink-0" />
                   )}
                   <span
                     className={
-                      fileUrl || epubFile || book?.has_file
+                      hasEpub
                         ? "text-text-primary"
                         : "text-text-tertiary"
                     }
                   >
-                    Fichier numérique .epub
+                    Fichier numérique .epub{!hasEpub && !form.published ? " (requis pour publier)" : ""}
                   </span>
                 </li>
               </ul>
@@ -1152,8 +1544,9 @@ export function AdminBookEditor({
       <div className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-surface-bg/95 backdrop-blur-md border-t border-border-secondary p-sm px-md flex items-center justify-between gap-sm shadow-xl">
         <button
           type="button"
+          disabled={saving}
           onClick={onClose}
-          className="px-md py-2 rounded-corner-md text-xs font-semibold text-text-secondary hover:bg-surface-secondary-bg cursor-pointer"
+          className="px-md py-2 rounded-corner-md text-xs font-semibold text-text-secondary hover:bg-surface-secondary-bg cursor-pointer disabled:opacity-50"
         >
           Annuler
         </button>
@@ -1161,29 +1554,31 @@ export function AdminBookEditor({
         <div className="flex items-center gap-2">
           {missingFields.length > 0 && (
             <span className="text-[11px] font-semibold text-text-tertiary">
-              {6 - missingFields.length}/6 requis
+              {missingFields.length} manquant{missingFields.length > 1 ? "s" : ""}
             </span>
           )}
           <Button
             variant="primary"
             size="medium"
-            disabled={!isValid || epubUploading || coverUploading}
-            onClick={handleSave}
+            disabled={!isValid || epubUploading || coverUploading || saving}
+            onClick={() => void handleSave()}
             iconStart={
-              epubUploading || coverUploading ? (
+              epubUploading || coverUploading || saving ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Check className="w-4 h-4" />
               )
             }
           >
-            {epubUploading
-              ? "Envoi ePub…"
-              : coverUploading
-                ? "Envoi image…"
-                : book
-                  ? "Enregistrer"
-                  : "Créer le livre"}
+            {saving
+              ? "Enregistrement…"
+              : epubUploading
+                ? "Envoi ePub…"
+                : coverUploading
+                  ? "Envoi image…"
+                  : book
+                    ? "Enregistrer"
+                    : "Créer le livre"}
           </Button>
         </div>
       </div>

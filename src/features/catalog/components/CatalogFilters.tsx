@@ -1,17 +1,19 @@
 import { RotateCcw, SlidersHorizontal } from "lucide-react"
 
 import {
-  CATALOG_CATEGORIES,
   CATALOG_DATE_FILTERS,
   CATALOG_LANGUAGES,
 } from "../catalog.constants"
 import type {
   CatalogFacet,
   CatalogFilters as CatalogFiltersState,
+  PublicCategory,
 } from "../types"
 
 type CatalogFiltersProps = {
   filters: CatalogFiltersState
+  categories?: PublicCategory[]
+  categoriesLoading?: boolean
   facets?: {
     categories: CatalogFacet[]
     languages: CatalogFacet[]
@@ -24,12 +26,46 @@ function getFacetCount(facets: CatalogFacet[] | undefined, value: string) {
   return facets?.find((facet) => facet.value === value)?.count ?? 0
 }
 
+function getCategoryDisplayCount(
+  facets: CatalogFacet[] | undefined,
+  category: PublicCategory,
+): number {
+  const facet = facets?.find(
+    (item) =>
+      item.value.toLowerCase() === category.name.toLowerCase() ||
+      item.value.toLowerCase() === category.slug.toLowerCase(),
+  )
+  return facet ? facet.count : category.books_count
+}
+
 export function CatalogFilters({
   filters,
+  categories = [],
+  categoriesLoading = false,
   facets,
   onChange,
   onReset,
 }: CatalogFiltersProps) {
+  const categoryItems: PublicCategory[] = [...categories]
+  const activeCategories = Array.isArray(filters?.categories)
+    ? filters.categories
+    : []
+  for (const selected of activeCategories) {
+    if (
+      selected &&
+      !categoryItems.some(
+        (cat) => cat.name.toLowerCase() === selected.toLowerCase(),
+      )
+    ) {
+      categoryItems.push({
+        id: `selected-${selected}`,
+        name: selected,
+        slug: selected.toLowerCase(),
+        books_count: getFacetCount(facets?.categories, selected),
+      })
+    }
+  }
+
   return (
     <aside className="w-full shrink-0 lg:w-64">
       <div className="flex flex-col gap-2xl rounded-corner-lg border border-border-secondary bg-surface-bg p-xl lg:sticky lg:top-[96px]">
@@ -55,31 +91,42 @@ export function CatalogFilters({
           <legend className="mb-sm text-label-sm font-semibold text-text-primary">
             Catégories
           </legend>
-          {CATALOG_CATEGORIES.map((category) => (
-            <label
-              key={category.value}
-              className="flex cursor-pointer items-center gap-md text-label-sm text-text-secondary"
-            >
-              <input
-                type="checkbox"
-                checked={Boolean(Array.isArray(filters?.categories) && filters.categories.includes(category.value))}
-                onChange={() => {
-                  const currentCategories = Array.isArray(filters?.categories) ? filters.categories : []
-                  const categories = currentCategories.includes(category.value)
-                    ? currentCategories.filter(
-                        (value) => value !== category.value,
-                      )
-                    : [...currentCategories, category.value]
-                  onChange({ categories, page: 1 })
-                }}
-                className="h-4 w-4 rounded-corner-sm accent-[#e04070]"
-              />
-              <span>{category.label}</span>
-              <span className="ml-auto text-video-title text-text-tertiary">
-                ({getFacetCount(facets?.categories, category.value)})
-              </span>
-            </label>
-          ))}
+          {categoriesLoading && categoryItems.length === 0 ? (
+            <p className="text-video-title text-text-tertiary">
+              Chargement des catégories…
+            </p>
+          ) : categoryItems.length === 0 ? (
+            <p className="text-video-title text-text-tertiary">
+              Aucune catégorie publiée pour le moment.
+            </p>
+          ) : (
+            categoryItems.map((category) => (
+              <label
+                key={category.id || category.name}
+                className="flex cursor-pointer items-center gap-md text-label-sm text-text-secondary"
+              >
+                <input
+                  type="checkbox"
+                  checked={activeCategories.includes(category.name)}
+                  onChange={() => {
+                    const nextCategories = activeCategories.includes(
+                      category.name,
+                    )
+                      ? activeCategories.filter(
+                          (value) => value !== category.name,
+                        )
+                      : [...activeCategories, category.name]
+                    onChange({ categories: nextCategories, page: 1 })
+                  }}
+                  className="h-4 w-4 rounded-corner-sm accent-[#e04070]"
+                />
+                <span>{category.name}</span>
+                <span className="ml-auto text-video-title text-text-tertiary">
+                  ({getCategoryDisplayCount(facets?.categories, category)})
+                </span>
+              </label>
+            ))
+          )}
         </fieldset>
 
         <div className="flex flex-col gap-md">

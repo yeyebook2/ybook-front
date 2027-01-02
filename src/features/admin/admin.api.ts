@@ -7,11 +7,15 @@ import { getPublicApiBaseUrl } from "@/lib/runtime-env"
 import type {
   AdminBook,
   AdminBookInput,
+  AdminCategory,
   AdminOrder,
   AdminOrderManualChange,
   AdminOrderStatus,
   AdminReview,
   AdminStats,
+  CreateAdminCategoryPayload,
+  CreateAdminCategoryResponse,
+  ToggleBookPublishResponse,
   UploadCoverResponse,
   UploadEpubResponse,
 } from "./types"
@@ -71,10 +75,56 @@ export async function getAdminBooksApi(params?: {
   }
 }
 
+export async function getAdminBookByIdApi(
+  id: string,
+): Promise<AdminBook | null> {
+  try {
+    const res = await request<{
+      success?: boolean
+      book?: AdminBook
+    } & Partial<AdminBook>>(`/books/${encodeURIComponent(id)}`, {
+      method: "GET",
+    })
+    if (res?.book) return res.book
+    if (res && typeof res.id === "string" && typeof res.title === "string") {
+      return res as AdminBook
+    }
+    return null
+  } catch (err) {
+    console.warn("[YéYéBook Admin API] get book by id erreur:", err)
+    return null
+  }
+}
+
+export async function getAdminCategoriesApi(): Promise<AdminCategory[]> {
+  const res = await request<{
+    success?: boolean
+    items?: AdminCategory[]
+    categories?: AdminCategory[]
+  }>("/categories", { method: "GET" })
+  const items = res?.items ?? res?.categories ?? []
+  return Array.isArray(items) ? items : []
+}
+
+export async function createAdminCategoryApi(
+  payload: CreateAdminCategoryPayload,
+): Promise<CreateAdminCategoryResponse> {
+  const body: { name: string; description?: string } = {
+    name: payload.name.trim(),
+  }
+  if (payload.description?.trim()) {
+    body.description = payload.description.trim()
+  }
+  return request<CreateAdminCategoryResponse>("/categories", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
 export async function createAdminBookApi(
   data: AdminBookInput,
-): Promise<{ success: boolean; book?: AdminBook }> {
-  return request<{ success: boolean; message: string; book?: AdminBook }>("/books", {
+): Promise<{ success: boolean; message?: string; book?: AdminBook }> {
+  return request<{ success: boolean; message?: string; book?: AdminBook }>("/books", {
     method: "POST",
     body: JSON.stringify(data),
   })
@@ -83,8 +133,8 @@ export async function createAdminBookApi(
 export async function updateAdminBookApi(
   id: string,
   data: Partial<AdminBookInput>,
-): Promise<{ success: boolean; book?: AdminBook }> {
-  return request<{ success: boolean; message: string; book?: AdminBook }>(
+): Promise<{ success: boolean; message?: string; book?: AdminBook }> {
+  return request<{ success: boolean; message?: string; book?: AdminBook }>(
     `/books/${encodeURIComponent(id)}`,
     {
       method: "PUT",
@@ -96,8 +146,8 @@ export async function updateAdminBookApi(
 export async function toggleBookPublishApi(
   id: string,
   status: "published" | "draft",
-): Promise<{ success: boolean; status: string }> {
-  return request<{ success: boolean; status: string }>(
+): Promise<ToggleBookPublishResponse> {
+  return request<ToggleBookPublishResponse>(
     `/books/${encodeURIComponent(id)}/status`,
     {
       method: "PATCH",
